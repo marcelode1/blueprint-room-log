@@ -1,13 +1,8 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="wtg">
-    {# Goes to the main project. The browser Back button above already returns
-       to whatever the user came from. #}
-    {% if group.project_id %}
-        {% set project_home = url_for('mobile_project', project_id=group.project_id) if is_mobile_request() and not is_main_admin() else url_for('project', project_id=group.project_id) %}
-        <a class="btn-link btn-secondary wtgBack" href="{{ project_home }}"
-           title="{{ group.project_name or 'Project' }}">&larr; Back to Project</a>
-    {% else %}
+    {# Back to Project is in the Back row at the top, like every page. #}
+    {% if not group.project_id %}
         <a class="btn-link btn-secondary wtgBack" href="{{ url_for('today_tasks') }}">&larr; Today's Tasks</a>
     {% endif %}
 

@@ -10,7 +10,8 @@
 {# The middle button goes to the main project page, not the day's task list. #}
 {% set project_home = url_for('mobile_project', project_id=t.project_id) if is_mobile_request() and not is_main_admin() else url_for('project', project_id=t.project_id) if t.project_id else '' %}
 
-{% if not group_nav and project_home %}
+{# Admins get Back to Project in the Back row at the top, like every page. #}
+{% if not group_nav and project_home and not is_main_admin() %}
     <a class="btn-link btn-secondary backToProjectBtn" href="{{ project_home }}"
        title="{{ t.project_name or 'Project' }}">&larr; Back to Project</a>
 {% endif %}

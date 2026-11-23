@@ -1,11 +1,12 @@
 {% extends "base.html" %}
 {% block extra_head %}
 <style>
-/* The plan page fills everything right of the left menu, and only the plan moves. */
+/* The plan page fills everything right of the left menu, and only the plan moves.
+   The Back / Back to Project buttons sit where they do on every other page. */
 @media(min-width:761px){
     html,body{height:100%;overflow:hidden}
-    body.proTestTheme main{height:100vh;display:flex;flex-direction:column;padding:10px 14px 12px;max-width:none}
-    main>.backRow{display:none!important}
+    body.proTestTheme main{height:100vh;display:flex;flex-direction:column;padding:24px 30px 12px;max-width:none}
+    main>.backRow{flex:0 0 auto;margin:0 0 12px}
     main>.flash{margin:0 0 8px;flex:0 0 auto}
 }
 </style>
@@ -50,7 +51,6 @@
         <div class="planTabsRight">
             <button type="button" class="planTextLink" data-drawer="sheets" title="Plan sheets and floors">Sheets</button>
             {% if active_blueprint %}<a class="planTextLink" target="_blank" href="{{ url_for('storage_file', storage_path=active_blueprint.blueprint_file, bp=active_blueprint.id) }}">Open File</a>{% endif %}
-            <a class="planTextLink" href="{{ url_for('project', project_id=project.id) }}">&larr; Back to Project</a>
         </div>
     </div>
 

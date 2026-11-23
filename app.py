@@ -33,7 +33,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-11-20 V3"
+APP_BUILD = "2026-11-23 V1"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -6645,7 +6645,11 @@ def back_project_id():
         (as_int(args.get("task_id")), "SELECT project_id FROM tasks WHERE id = %s"),
         (as_int(args.get("estimate_id")), "SELECT project_id FROM estimates WHERE id = %s"),
         (as_int(args.get("invoice_id")), "SELECT project_id FROM invoices WHERE id = %s"),
+        (as_int(args.get("po_id")), "SELECT project_id FROM purchase_orders WHERE id = %s"),
     ]
+    # A worker's page for one project's tasks today.
+    if request.endpoint == "worker_task_group" and args.get("kind") == "project" and not project_id:
+        project_id = as_int(args.get("gid"))
     # One customer's proposal list: the job of their newest proposal.
     customer = re.sub(r"\s+", " ", request.args.get("customer") or "").strip() if request.endpoint == "estimates" else ""
     if customer:
