@@ -182,8 +182,9 @@
         </div>
 
         {% set attachment_project_select_id = "taskProjectSelect" %}
-        {# not used on a pickup task: hidden, and disabled so nothing in it is sent #}
-        <fieldset id="taskAttachmentsField" class="taskAttachmentsField">
+        {# phones and tablets only, and not on a pickup task: otherwise hidden, and
+           disabled so nothing in it is sent #}
+        <fieldset id="taskAttachmentsField" class="taskAttachmentsField"{% if not is_mobile_request() %} hidden disabled{% endif %}>
         {% include "_task_attachments_form.html" %}
         </fieldset>
 
@@ -426,8 +427,10 @@ body.dark .catalogNewError{background:rgba(248,113,113,.16);color:#fca5a5}
         if(materialsPanel)materialsPanel.style.display=supplierMode?"none":"block";
         const attachmentsField=document.getElementById("taskAttachmentsField");
         if(attachmentsField){
-            attachmentsField.hidden=supplierMode;
-            attachmentsField.disabled=supplierMode;
+            // an iPad calls itself a Mac, but a Mac has no touch screen
+            const onMobile={{ is_mobile_request()|tojson }}||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
+            attachmentsField.hidden=supplierMode||!onMobile;
+            attachmentsField.disabled=attachmentsField.hidden;
         }
         const titleInput=document.querySelector('[name="title"]');
         const startDateInput=document.querySelector('[name="task_start_date"]');
