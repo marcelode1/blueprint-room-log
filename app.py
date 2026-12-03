@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-03 V2"
+APP_BUILD = "2026-12-03 V3"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -21110,11 +21110,16 @@ def worker_task_group(kind, gid):
     if is_main_admin():
         return redirect(url_for("my_tasks", mode="search"))
     conn = db()
-    task_day = local_now().date()
+    today = local_now().date()
+    # An alert can be for a task on another day.
+    try:
+        task_day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d").date()
+    except ValueError:
+        task_day = today
     tasks = worker_group_tasks_for_day(conn, kind, gid, task_day)
     conn.close()
     if not tasks:
-        flash("No tasks scheduled there today.")
+        flash("No tasks scheduled there today." if task_day == today else "No tasks scheduled there that day.")
         return redirect(url_for("today_tasks"))
     group = worker_day_groups(tasks)[0]
     return render_template(
@@ -21122,6 +21127,7 @@ def worker_task_group(kind, gid):
         group=group,
         tasks=tasks,
         today=task_day.isoformat(),
+        is_today=task_day == today,
     )
 
 
@@ -21199,11 +21205,16 @@ def assignment_tasks(task_id):
     extra = {}
     if request.args.get("calendar_task", type=int):
         extra["calendar_task"] = request.args.get("calendar_task", type=int)
-    work_url = url_for("open_task_workspace", task_id=task_id, **extra)
     if not is_mobile_request():
         conn.close()
-        return redirect(work_url)
-    # On a phone the alert opens on where to go and when, nothing else.
+        return redirect(url_for("open_task_workspace", task_id=task_id, **extra))
+    # On a phone the alert opens on where to go and when, nothing else. Its
+    # button goes to that place's page, the one Today's Tasks opens.
+    kind, gid = worker_day_group_key(source_task)
+    task_day = task_scheduled_date_value(source_task)
+    if task_day and task_day != local_now().date():
+        extra["day"] = task_day.isoformat()
+    work_url = url_for("worker_task_group", kind=kind, gid=gid, **extra)
     task = load_task_details(conn, [source_task], source_task.get("room_id"))[0]
     conn.close()
     be_there_time = format_task_time(task.get("task_start_time"))
