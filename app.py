@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-02 V3"
+APP_BUILD = "2026-12-03 V1"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -1904,6 +1904,64 @@ def load_task_details(conn, tasks, room_id=None):
             task["_task_materials"] = []
         detailed.append(task)
     return detailed
+
+
+def task_search_groups(conn, tasks, merge=True):
+    """Put the copies of one task together.
+
+    Giving a task to three workers saves three rows, one per worker, made in
+    one go. Each group is {"tasks": [copies], "names": [everyone who has it]};
+    the names also cover copies a filter left out of the list.
+    """
+    if not merge:
+        return [{"tasks": [t], "names": [t.get("assigned_user_name") or "Unknown user"]} for t in tasks]
+    batch_ids = sorted({t["assignment_group_id"] for t in tasks if t.get("assignment_group_id")})
+    siblings = []
+    if batch_ids:
+        siblings = conn.execute(
+            """
+            SELECT tasks.id, tasks.assignment_group_id, tasks.project_id, tasks.room_id, tasks.supplier_id,
+                   tasks.title, tasks.instructions, tasks.task_date, tasks.task_start_date,
+                   tasks.task_start_time, tasks.task_end_date, tasks.assigned_user_id,
+                   users.name AS assigned_user_name
+            FROM tasks
+            LEFT JOIN users ON tasks.assigned_user_id = users.id
+            WHERE tasks.assignment_group_id = ANY(%s)
+            ORDER BY tasks.id
+            """,
+            (batch_ids,)
+        ).fetchall()
+    fields = ["assignment_group_id", "project_id", "room_id", "supplier_id", "title", "instructions",
+              "task_date", "task_start_date", "task_start_time", "task_end_date"]
+    group_of = {}
+    names = {}
+    seen = {}
+    for row in siblings:
+        base = tuple(row.get(f) for f in fields)
+        # The same worker twice means two separate tasks that read alike.
+        turn = seen.get((base, row.get("assigned_user_id")), 0)
+        seen[(base, row.get("assigned_user_id"))] = turn + 1
+        key = (base, turn)
+        group_of[row["id"]] = key
+        names.setdefault(key, []).append(row.get("assigned_user_name") or "Unknown user")
+    groups = {}
+    for task in tasks:
+        key = group_of.get(task["id"], task["id"])
+        group = groups.setdefault(key, {
+            "tasks": [],
+            "names": names.get(key) or [task.get("assigned_user_name") or "Unknown user"],
+        })
+        group["tasks"].append(task)
+    for group in groups.values():
+        group["tasks"].sort(key=lambda t: t["id"])
+        # The materials show once, so they carry every copy's pictures.
+        first = group["tasks"][0]
+        pictures = {}
+        for copy in group["tasks"]:
+            for item_id, rows in (copy.get("_supplier_item_attachments") or {}).items():
+                pictures.setdefault(item_id, []).extend(rows)
+        first["_supplier_item_attachments"] = pictures
+    return list(groups.values())
 
 
 def task_related_room_ids(conn, task_id, task=None):
@@ -21126,12 +21184,21 @@ def assignment_tasks(task_id):
         conn.close()
         flash("This task is assigned to another user.")
         return redirect(url_for("today_tasks"))
-    conn.close()
     # Open the exact task the worker was sent - never a merged project view.
     extra = {}
     if request.args.get("calendar_task", type=int):
         extra["calendar_task"] = request.args.get("calendar_task", type=int)
-    return redirect(url_for("open_task_workspace", task_id=task_id, **extra))
+    work_url = url_for("open_task_workspace", task_id=task_id, **extra)
+    if not is_mobile_request():
+        conn.close()
+        return redirect(work_url)
+    # On a phone the alert opens on where to go and when, nothing else.
+    task = load_task_details(conn, [source_task], source_task.get("room_id"))[0]
+    conn.close()
+    be_there_time = format_task_time(task.get("task_start_time"))
+    if not be_there_time and task.get("_supplier_inventory_item"):
+        be_there_time = format_task_time(task["_supplier_inventory_item"].get("supplier_pickup_time"))
+    return render_template("task_notice.html", t=task, be_there_time=be_there_time, work_url=work_url)
 
 
 @app.route("/tasks/<int:task_id>/work")
@@ -21514,6 +21581,7 @@ def my_tasks():
             ]
             tasks = sorted(tasks, key=task_active_sort_key)
     tasks = load_task_details(conn, tasks, selected_room_id)
+    task_groups = task_search_groups(conn, tasks, merge=not is_mobile_request())
     tasks_by_room = {}
     if task_mode in ["search", "task", "notification_tasks"] and selected_project_id:
         project_level_tasks = []
@@ -21538,6 +21606,7 @@ def my_tasks():
     return render_template(
         "tasks.html",
         tasks=tasks,
+        task_groups=task_groups,
         projects=projects,
         task_users=task_users,
         suppliers=suppliers,

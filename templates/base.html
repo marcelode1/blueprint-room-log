@@ -196,7 +196,7 @@
     {% block content %}{% endblock %}
 </main>
 {% set calendar_task_id = request.args.get("calendar_task") %}
-{% if calendar_task_id and session.get("user_id") and not is_main_admin() %}
+{% if calendar_task_id and session.get("user_id") and not is_main_admin() and request.endpoint != "assignment_tasks" %}
 <div class="calendarPromptOverlay" id="calendarPromptOverlay">
     <div class="calendarPrompt">
         <h3>Add Task to Calendar?</h3>
@@ -1222,5 +1222,10 @@ if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js",{scop
 </script>
 {% include "_address_autocomplete.html" %}
 {% include "_select_search.html" %}
+<style>.touchOnlyMedia{border:0;margin:0;padding:0;min-width:0}.touchOnlyMedia[hidden]{display:none!important}</style>
+<script>
+/* Attach and camera buttons are for phones and tablets; an iPad says it is a Mac. */
+if(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1)document.querySelectorAll("fieldset.touchOnlyMedia").forEach(f=>{f.hidden=false;f.disabled=false;});
+</script>
 </body>
 </html>

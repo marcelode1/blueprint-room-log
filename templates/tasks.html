@@ -106,7 +106,7 @@
 <div class="{% if task_work_view %}taskWorkShell{% else %}card{% endif %}">
     {% if not task_work_view and task_mode == "search" and (selected_project_id or selected_supplier_id or selected_user_id or selected_task_status or task_date_filter) %}
         <p class="muted taskScopeSummary">
-            Showing {{ tasks|length }} {% if open_only %}open {% endif %}task{{ '' if tasks|length == 1 else 's' }} for
+            Showing {{ task_groups|length }} {% if open_only %}open {% endif %}task{{ '' if task_groups|length == 1 else 's' }} for
             {% if selected_task_status %}
                 {{ task_status_options.get(selected_task_status, 'selected status') }}
             {% elif selected_supplier_id %}
@@ -291,28 +291,54 @@
         <p>No tasks scheduled for today. Use Search Task to view other tasks.</p>
     {% endfor %}
     {% else %}
-    {% for t in tasks %}
-        <div id="task-{{ t.id }}" class="card {% if task_is_completed(t) %}taskDone{% endif %}">
+    {% set on_desktop = not is_mobile_request() %}
+    {% for g in task_groups %}
+        {% set t = g.tasks[0] %}
+        {% set many = g.tasks|length > 1 %}
+        {% set left = namespace(open=0) %}
+        {% for c in g.tasks %}{% if not task_is_completed(c) %}{% set left.open = left.open + 1 %}{% endif %}{% endfor %}
+        <div id="task-{{ t.id }}" class="card {% if on_desktop %}searchTaskCard {% endif %}{% if not left.open %}taskDone{% endif %}">
+            {% if on_desktop %}
+            <div class="searchTaskHead">
+                <span class="searchTaskNo">Task #{{ loop.index }}</span>
+                {% if many %}
+                    <span>{{ g.tasks|length - left.open }} of {{ g.tasks|length }} completed</span>
+                {% else %}
+                    <span>{{ task_status_label(t) }}</span>
+                {% endif %}
+            </div>
+            <p class="searchTaskWho"><strong>Assigned to:</strong> {{ g.names|join(', ') }}</p>
+            {% endif %}
             <p><strong>Task Type:</strong> {{ 'Supplier' if t.supplier_id else 'Project' }}</p>
             <p><strong>Project Name:</strong> {{ t.project_name or '-' }}</p>
             <p><strong>Room Name:</strong> {{ t.room_name or 'Project general' }}</p>
+            {% if not many %}
             <p><strong>Task Number:</strong> {{ t.task_number or t.id }}</p>
             <p><strong>Task Received On:</strong> {{ format_datetime(t.accepted_at) if t.accepted_at else '-' }}</p>
+            {% endif %}
             {% include "_task_schedule_contact_info.html" %}
-            {% if is_main_admin() %}<p class="muted">Assigned to {{ t.assigned_user_name or 'Unknown user' }}{% if t.assigned_user_email %} - {{ t.assigned_user_email }}{% endif %}</p>{% endif %}
+            {% if is_main_admin() and not on_desktop %}<p class="muted">Assigned to {{ t.assigned_user_name or 'Unknown user' }}{% if t.assigned_user_email %} - {{ t.assigned_user_email }}{% endif %}</p>{% endif %}
             {% set address = task_project_address(t) %}
             {% if address %}
                 <p><strong>Address:</strong> {{ address }}</p>
                 <a class="btn-link btn-secondary" target="_blank" href="{{ maps_directions_url(address) }}">Open Route in Google Maps</a>
             {% endif %}
-            {% if t.completed_at %}<p class="muted">Completed {{ format_datetime(t.completed_at) }}</p>{% endif %}
+            {% if t.completed_at and not many %}<p class="muted">Completed {{ format_datetime(t.completed_at) }}</p>{% endif %}
             {% set task_info = task_instruction_text(t) %}
             {% if not t.supplier_id %}
                 <p><strong>Task Information:</strong><br><strong>{{ t.title }}</strong>{% if task_info %}<br>{{ task_info }}{% endif %}</p>
-                <p><strong>Room Task Status:</strong> <span class="taskRoomState {% if task_is_completed(t) %}done{% endif %}">{{ task_status_label(t) }}</span></p>
+                {% if not many %}<p><strong>Room Task Status:</strong> <span class="taskRoomState {% if task_is_completed(t) %}done{% endif %}">{{ task_status_label(t) }}</span></p>{% endif %}
             {% endif %}
             {% include "_task_materials_box.html" %}
                             {% include "_supplier_task_info.html" %}
+            {% for t in g.tasks %}
+            {% if many %}
+            <div class="searchTaskCopy"{% if not loop.first %} id="task-{{ t.id }}"{% endif %}>
+                <p class="searchTaskCopyHead"><strong>{{ t.assigned_user_name or 'Unknown user' }}</strong> <span class="taskRoomState {% if task_is_completed(t) %}done{% endif %}">{{ task_status_label(t) }}</span></p>
+                <p><strong>Task Number:</strong> {{ t.task_number or t.id }}</p>
+                <p><strong>Task Received On:</strong> {{ format_datetime(t.accepted_at) if t.accepted_at else '-' }}</p>
+                {% if t.completed_at %}<p class="muted">Completed {{ format_datetime(t.completed_at) }}</p>{% endif %}
+            {% endif %}
             {% set admin_room_id = t.room_id %}
             {% include "_task_admin_attachments.html" %}
             {% if not t.supplier_id and (t.accepted_at or notification_task_list or task_is_completed(t) or is_main_admin()) and (is_main_admin() or t.assigned_user_id == session.get("user_id")) %}
@@ -328,6 +354,7 @@
                         {% endfor %}
                     </select>
                     {% if not t.supplier_id and (t.require_picture or t.allow_picture_upload or t.allow_audio) %}
+                        <fieldset class="touchOnlyMedia"{% if on_desktop %} hidden disabled{% endif %}>
                         <div class="completionBlocks">
                             <div class="completionBlock">
                                 <input type="hidden" name="completion_attachment_indexes" value="0">
@@ -343,6 +370,7 @@
                                 {% include "_mobile_media_bar.html" %}
                             </div>
                         </div>
+                        </fieldset>
                     {% endif %}
                     <button type="submit" name="completion_save_media_only" value="1">Save</button>
                 </form>
@@ -381,8 +409,10 @@
                     {% endif %}
                 </div>
             {% endif %}
+            {% if not many %}
             <a class="btn-link btn-secondary" href="{{ url_for('project', project_id=t.project_id) }}">Open Project</a>
             {% if t.room_id %}<a class="btn-link" href="{{ url_for('room', room_id=t.room_id) }}">Open Room</a>{% endif %}
+            {% endif %}
             {% if is_main_admin() %}
                 <a class="btn-link btn-secondary" href="{{ url_for('edit_task', task_id=t.id, next=request.full_path) }}">Edit Task</a>
                 <form class="desktop-only" method="post" action="{{ url_for('delete_task', task_id=t.id) }}" onsubmit="return confirm('{% if t.accepted_at or t.completed_at or task_is_completed(t) %}This task was already received or completed. Send a 6-digit delete PIN to your admin email?{% else %}Delete this task now? The worker has not received it yet.{% endif %}');">
@@ -392,6 +422,12 @@
                 {% if t.accepted_at or t.completed_at or task_is_completed(t) %}
                     <p class="muted mobile-only-delete-note">Received or completed tasks can only be deleted from the desktop version with an email PIN.</p>
                 {% endif %}
+            {% endif %}
+            {% if many %}</div>{% endif %}
+            {% endfor %}
+            {% if many %}
+            <a class="btn-link btn-secondary" href="{{ url_for('project', project_id=t.project_id) }}">Open Project</a>
+            {% if t.room_id %}<a class="btn-link" href="{{ url_for('room', room_id=t.room_id) }}">Open Room</a>{% endif %}
             {% endif %}
         </div>
     {% else %}
@@ -441,5 +477,5 @@ document.querySelectorAll(".mobileRoomCompletionForm").forEach(form=>{
     });
 });
 </script>
-<style>.taskDone{opacity:.82}.mobile-only-delete-note{display:none}.mobileRoomTaskGroup h4{margin-bottom:8px}.todayTaskChoice{display:grid;gap:8px}.taskChoiceActions{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:stretch}.taskChoiceActions form{margin:0}.taskChoiceActions .btn-link,.taskChoiceActions button{width:100%;height:100%;margin:0}.taskMediaList{display:grid;gap:12px;margin:12px 0}.taskMediaItem{border:1px solid var(--border);border-radius:8px;padding:10px;background:rgba(255,255,255,.03)}.taskMediaComment{border:1px solid var(--border);border-radius:8px;padding:8px;margin-bottom:8px;background:rgba(14,165,233,.08)}.taskRoomState{font-size:12px;border:1px solid var(--border);border-radius:999px;padding:4px 8px;color:#b45309;background:#fffbeb}.taskRoomState.done{color:#047857;background:#ecfdf5}.completionBlock{border:1px solid var(--border);border-radius:8px;padding:10px;margin:10px 0;background:rgba(255,255,255,.03)}@media(max-width:760px){.mobile-only-delete-note{display:block}}</style>
+<style>.searchTaskCard{border:2px solid #1d4ed8!important;margin:0 0 28px!important;overflow:hidden}.searchTaskHead{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:-18px -18px 14px;padding:12px 18px;background:#1d4ed8;color:#fff;font-weight:700}.searchTaskNo{font-size:20px;font-weight:900}.searchTaskWho{font-size:18px}.searchTaskCopy{border:1px solid var(--border);border-left:5px solid #1d4ed8;border-radius:8px;padding:12px;margin:14px 0}.searchTaskCopyHead{font-size:17px}.taskDone{opacity:.82}.mobile-only-delete-note{display:none}.mobileRoomTaskGroup h4{margin-bottom:8px}.todayTaskChoice{display:grid;gap:8px}.taskChoiceActions{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:stretch}.taskChoiceActions form{margin:0}.taskChoiceActions .btn-link,.taskChoiceActions button{width:100%;height:100%;margin:0}.taskMediaList{display:grid;gap:12px;margin:12px 0}.taskMediaItem{border:1px solid var(--border);border-radius:8px;padding:10px;background:rgba(255,255,255,.03)}.taskMediaComment{border:1px solid var(--border);border-radius:8px;padding:8px;margin-bottom:8px;background:rgba(14,165,233,.08)}.taskRoomState{font-size:12px;border:1px solid var(--border);border-radius:999px;padding:4px 8px;color:#b45309;background:#fffbeb}.taskRoomState.done{color:#047857;background:#ecfdf5}.completionBlock{border:1px solid var(--border);border-radius:8px;padding:10px;margin:10px 0;background:rgba(255,255,255,.03)}@media(max-width:760px){.mobile-only-delete-note{display:block}}</style>
 {% endblock %}

@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+{# What a worker sees first when they open a task alert on a phone. #}
+<div class="card taskNotice">
+    <p><span>Task Type</span><strong>{{ 'Supplier' if t.supplier_id else 'Project' }}</strong></p>
+    {% if t.supplier_id %}
+        <p><span>Supplier Name</span><strong>{{ t._supplier.name if t._supplier else (t.title or '-') }}</strong></p>
+    {% else %}
+        <p><span>Project Name</span><strong>{{ t.project_name or '-' }}</strong></p>
+    {% endif %}
+    <p><span>Be There</span><strong>{{ format_date(t.task_start_date or t.task_date) }}{% if be_there_time %} at {{ be_there_time }}{% endif %}</strong></p>
+    <a class="btn-link taskNoticeGo" href="{{ work_url }}">Take me to the task</a>
+</div>
+<style>
+.taskNotice{max-width:560px;margin:0 auto}
+.taskNotice p{margin:0 0 16px}
+.taskNotice p span{display:block;font-size:14px;color:var(--muted)}
+.taskNotice p strong{display:block;font-size:23px;line-height:1.25;word-break:break-word}
+.taskNotice .taskNoticeGo{display:flex!important;align-items:center;justify-content:center;width:100%!important;min-height:60px;margin:6px 0 0!important;
+    background:#1d4ed8!important;color:#fff!important;font-size:19px!important;font-weight:800;text-align:center;box-sizing:border-box}
+</style>
+{% endblock %}
