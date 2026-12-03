@@ -48,7 +48,7 @@
     {% set phase_choices = material_phase_options(project.id) %}
     {% include "_phase_filter.html" %}
     {% for m in materials %}
-        <div class="card inventoryCard inventory-{{ m.status }}" data-phase-row="{{ m.phase or '' }}">
+        <div class="card inventoryCard inventory-{{ m.status }}" data-phase-row="{{ m.phase or '' }}" data-room-row="{{ m.room_name or 'Project general' }}">
             <strong>{{ m.item_name }}</strong>
             <p><strong>Date:</strong> {{ m.item_date }}<br><strong>Qty:</strong> {{ m.quantity }}</p>
             <p><strong>Model #:</strong> {{ m.item_model or '-' }}<br><strong>Brand:</strong> {{ m.brand or '-' }}</p>

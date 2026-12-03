@@ -1,44 +1,118 @@
-{# Show one phase at a time. Put above any list whose rows carry data-phase-row. #}
+{# Show one phase or one room at a time, or the list grouped by room. Put above
+   any list whose rows carry data-phase-row. The room choice appears only when
+   the rows also carry data-room-row. #}
 <div class="phaseFilterBar">
-    <label>Show Phase</label>
-    <select class="phaseFilter">
-        <option value="">All phases</option>
-        {% for p in phase_choices %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
-        <option value="__none__">Unassigned</option>
-    </select>
+    <span class="phaseFilterPart">
+        <label>Show Phase</label>
+        <select class="phaseFilter" aria-label="Show Phase">
+            <option value="">All phases</option>
+            {% for p in phase_choices %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
+            <option value="__none__">Unassigned</option>
+        </select>
+    </span>
+    <span class="phaseFilterPart" id="roomFilterPart" hidden>
+        <label>Show Room</label>
+        <select class="roomFilter" aria-label="Show Room">
+            <option value="">All rooms</option>
+            <option value="__group__">Group by room</option>
+        </select>
+    </span>
     <span class="phaseFilterCount muted"></span>
 </div>
 <style>
-.phaseFilterBar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
-.phaseFilterBar label{margin:0}.phaseFilterBar select{width:auto;min-width:180px;margin:0}
+.phaseFilterBar{display:flex;gap:10px 18px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.phaseFilterPart{display:flex;gap:10px;align-items:center}.phaseFilterPart[hidden]{display:none}
+.phaseFilterBar label{margin:0}.phaseFilterBar select{width:auto;min-width:180px;max-width:100%;margin:0}
 .phaseHidden{display:none!important}
-@media(max-width:760px){.phaseFilterBar select{flex:1 1 100%;width:100%}}
+.roomGroupHead td{background:#1e293b!important;color:#fff!important;font-weight:800;padding:9px 10px!important}
+div.roomGroupHead{background:#1e293b;color:#fff;font-weight:800;border-radius:8px;padding:10px 14px;margin:14px 0 8px}
+.roomGroupHead small{font-weight:400;opacity:.85;margin-left:8px;font-size:13px}
+@media(max-width:760px){.phaseFilterPart{flex:1 1 100%;flex-wrap:wrap;gap:4px}.phaseFilterBar select{flex:1 1 100%;width:100%}}
 </style>
 <script>
 (function(){
     const select = document.querySelector(".phaseFilter");
+    const roomSelect = document.querySelector(".roomFilter");
     const count = document.querySelector(".phaseFilterCount");
     if (!select) return;
     // kept while you work, so saving an action does not reset the list
-    const key = "projectonusPhase:" + location.pathname;
-    function apply(){
-        let shown = 0, total = 0;
-        document.querySelectorAll("[data-phase-row]").forEach(row => {
-            const value = row.dataset.phaseRow.trim();
-            const hit = !select.value || (select.value === "__none__" ? !value : value.toLowerCase() === select.value.toLowerCase());
-            row.classList.toggle("phaseHidden", !hit);
-            const below = row.nextElementSibling;
-            if (below && below.classList.contains("bomEditRow")) below.classList.toggle("phaseHidden", !hit);
-            total += 1; if (hit) shown += 1;
+    const key = "projectonusPhase:" + location.pathname, roomKey = "projectonusRoom:" + location.pathname;
+    const rows = () => [...document.querySelectorAll("[data-phase-row]")];
+    const roomOf = row => (row.dataset.roomRow || "").trim();
+    const editRow = row => row.nextElementSibling && row.nextElementSibling.classList.contains("bomEditRow") ? row.nextElementSibling : null;
+    let order = null, grouped = false;
+
+    function arrange(wantGroups){
+        if (wantGroups === grouped || !order || !order.length) return;
+        grouped = wantGroups;
+        const parent = order[0].row.parentNode;
+        document.querySelectorAll(".roomGroupHead").forEach(head => head.remove());
+        const mark = document.createComment("");
+        parent.insertBefore(mark, order[0].row);
+        const list = order.slice();
+        // the same order inside each room as in the plain list
+        if (wantGroups) list.sort((a, b) => roomOf(a.row).localeCompare(roomOf(b.row), undefined, {numeric: true, sensitivity: "base"}));
+        let last = null;
+        list.forEach(entry => {
+            const room = roomOf(entry.row);
+            if (wantGroups && room !== last) {
+                last = room;
+                const inTable = entry.row.tagName === "TR";
+                const head = document.createElement(inTable ? "tr" : "div");
+                head.className = "roomGroupHead";
+                head.dataset.room = room;
+                const box = inTable ? head.appendChild(document.createElement("td")) : head;
+                if (inTable) box.colSpan = entry.row.cells.length;
+                box.append(room, document.createElement("small"));
+                parent.insertBefore(head, mark);
+            }
+            parent.insertBefore(entry.row, mark);
+            if (entry.edit) parent.insertBefore(entry.edit, mark);
         });
-        count.textContent = select.value ? shown + " of " + total + " items" : "";
+        mark.remove();
     }
-    select.addEventListener("change", () => { try { sessionStorage.setItem(key, select.value); } catch (e) {} apply(); });
+    function apply(){
+        const room = roomSelect.value;
+        arrange(room === "__group__");
+        let shown = 0, total = 0;
+        const perRoom = {};
+        rows().forEach(row => {
+            const value = row.dataset.phaseRow.trim();
+            const hit = (!select.value || (select.value === "__none__" ? !value : value.toLowerCase() === select.value.toLowerCase()))
+                && (!room || room === "__group__" || roomOf(row) === room.slice(1));
+            row.classList.toggle("phaseHidden", !hit);
+            const below = editRow(row);
+            if (below) below.classList.toggle("phaseHidden", !hit);
+            total += 1;
+            if (hit) { shown += 1; perRoom["r" + roomOf(row)] = (perRoom["r" + roomOf(row)] || 0) + 1; }
+        });
+        document.querySelectorAll(".roomGroupHead").forEach(head => {
+            const n = perRoom["r" + head.dataset.room] || 0;
+            head.classList.toggle("phaseHidden", !n);
+            head.querySelector("small").textContent = n + (n === 1 ? " item" : " items");
+        });
+        count.textContent = select.value || (room && room !== "__group__") ? shown + " of " + total + " items" : "";
+    }
+    function keep(name, value){ try { sessionStorage.setItem(name, value); } catch (e) {} }
+    function kept(box, name){
+        let saved = "";
+        try { saved = sessionStorage.getItem(name) || ""; } catch (e) {}
+        box.value = [...box.options].some(o => o.value === saved) ? saved : "";
+    }
+    select.addEventListener("change", () => { keep(key, select.value); apply(); });
+    roomSelect.addEventListener("change", () => { keep(roomKey, roomSelect.value); apply(); });
     document.addEventListener("phasechanged", apply);
     function restore(){
-        let saved = "";
-        try { saved = sessionStorage.getItem(key) || ""; } catch (e) {}
-        if ([...select.options].some(o => o.value === saved)) select.value = saved;
+        if (!order) {
+            order = rows().map(row => ({row: row, edit: editRow(row)}));
+            const names = [...new Set(order.map(entry => roomOf(entry.row)).filter(Boolean))];
+            names.sort((a, b) => a.localeCompare(b, undefined, {numeric: true, sensitivity: "base"}));
+            // "=" in front, so a room can have any name
+            names.forEach(name => roomSelect.add(new Option(name, "=" + name)));
+            document.getElementById("roomFilterPart").hidden = !names.length;
+        }
+        kept(select, key);
+        kept(roomSelect, roomKey);
         apply();
     }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", restore); else restore();

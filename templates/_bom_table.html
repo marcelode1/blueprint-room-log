@@ -28,7 +28,7 @@
         </thead>
         <tbody>
         {% for item in bom_items %}
-            <tr class="inventoryStatus inventory-{{ item.status }}" data-phase-row="{{ item.phase or '' }}">
+            <tr class="inventoryStatus inventory-{{ item.status }}" data-phase-row="{{ item.phase or '' }}"{% if show_room %} data-room-row="{{ item.room_name or 'Project general' }}"{% endif %}>
                 <td><strong>{{ item.item_name }}</strong>{% if can_edit %}<button type="button" class="bomEditLink" data-edit-row="{{ prefix }}{{ item.id }}">Edit</button>{% endif %}{% if item.used_note %}<p class="muted">{{ item.used_note }}</p>{% endif %}</td>
                 {% if show_room %}<td class="bomRoom">{{ item.room_name or 'Project general' }}</td>{% endif %}
                 <td>{{ item.quantity }}</td>
