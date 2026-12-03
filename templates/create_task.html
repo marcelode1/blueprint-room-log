@@ -97,7 +97,7 @@
         </div>
 
         <h3>Workers</h3>
-        <div class="workerList">
+        <div class="workerList workerPicker">
             {% for u in users %}
                 <label><input type="checkbox" name="user_ids" value="{{ u.id }}"> {{ u.name }} - {{ u.email }}</label>
             {% else %}
@@ -182,7 +182,10 @@
         </div>
 
         {% set attachment_project_select_id = "taskProjectSelect" %}
+        {# not used on a pickup task: hidden, and disabled so nothing in it is sent #}
+        <fieldset id="taskAttachmentsField" class="taskAttachmentsField">
         {% include "_task_attachments_form.html" %}
+        </fieldset>
 
         <button type="submit">Save and Send</button>
     </form>
@@ -281,6 +284,7 @@
                 </div>
                 <label>Assign Pickup To</label>
                 <select id="matPickupUser">
+                    <option value="">Choose worker</option>
                     {% for u in users %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}
                 </select>
             </div>
@@ -302,6 +306,8 @@
 .workerList input{width:auto;min-height:auto;margin-right:8px}
 .supplierTaskPanel{border:1px solid var(--border);border-radius:8px;padding:14px;margin:10px 0 16px;background:rgba(14,165,233,.06)}
 .supplierItemActions{border:1px solid var(--border);border-radius:8px;padding:12px;margin:10px 0;background:rgba(245,158,11,.08)}
+.taskAttachmentsField{border:0;margin:0;padding:0;min-width:0}
+.taskAttachmentsField[hidden]{display:none!important}
 .supplierItemList{display:grid;gap:8px;margin-top:8px}
 .supplierItemRow,.taskDraftItem{border:1px solid var(--border);border-radius:8px;padding:10px;background:var(--card);display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}
 .supplierItemRow button,.taskDraftItem button{width:auto;min-height:40px;padding:8px 12px;margin:0}
@@ -418,6 +424,11 @@ body.dark .catalogNewError{background:rgba(248,113,113,.16);color:#fca5a5}
         if(taskBatchPanel)taskBatchPanel.style.display=supplierMode?"none":"block";
         const materialsPanel=document.getElementById("taskMaterialsPanel");
         if(materialsPanel)materialsPanel.style.display=supplierMode?"none":"block";
+        const attachmentsField=document.getElementById("taskAttachmentsField");
+        if(attachmentsField){
+            attachmentsField.hidden=supplierMode;
+            attachmentsField.disabled=supplierMode;
+        }
         const titleInput=document.querySelector('[name="title"]');
         const startDateInput=document.querySelector('[name="task_start_date"]');
         const startTimeInput=document.querySelector('[name="task_start_time"]');
@@ -1156,6 +1167,7 @@ body.dark .catalogNewError{background:rgba(248,113,113,.16);color:#fca5a5}
         const userIds=(draft.user_ids||[]).map(String);
         document.querySelectorAll('input[name="user_ids"]').forEach(input=>{
             input.checked=userIds.includes(input.value);
+            input.dispatchEvent(new Event("change",{bubbles:true}));
         });
         const startDate=document.querySelector('[name="task_start_date"]');
         const startTime=document.querySelector('[name="task_start_time"]');
@@ -1672,7 +1684,8 @@ window.PROJECT_PHASES = {{ phases_by_project|default({})|tojson }};
                 fillSuppliers("matPoSupplier",data.suppliers,true);
                 fillSuppliers("matPickupSupplier",data.suppliers,false);
                 var checkedWorker=document.querySelector('input[name="user_ids"]:checked');
-                if(checkedWorker)document.getElementById("matPickupUser").value=checkedWorker.value;
+                var pickupUser=document.getElementById("matPickupUser");
+                if(checkedWorker)pickupUser.value=checkedWorker.value;
                 document.getElementById("matPickupDate").value=localToday();
                 document.getElementById("matPoDate").value="";
                 openOverlay();
@@ -1722,4 +1735,5 @@ window.PROJECT_PHASES = {{ phases_by_project|default({})|tojson }};
 })();
 </script>
 {% include "_part_catalog_autocomplete.html" %}
+{% include "_worker_picker.html" %}
 {% endblock %}

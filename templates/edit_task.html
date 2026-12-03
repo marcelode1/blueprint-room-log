@@ -75,7 +75,9 @@
         <label>Task Information / Instructions</label>
         <textarea name="instructions" rows="6">{{ task.instructions or '' }}</textarea>
 
+        {% if not task.supplier_id %}
         {% include "_task_attachments_form.html" %}
+        {% endif %}
 
         <button type="submit">Save Task</button>
         <a class="btn-link btn-secondary" href="{{ next_url }}">Cancel</a>

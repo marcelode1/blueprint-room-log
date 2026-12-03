@@ -1,0 +1,216 @@
+{# Every dropdown in the program: it opens a list about 10 lines tall with an
+   empty line on top to type in. The real <select> stays on the page and still
+   holds the answer, so forms and scripts work the same as before. Put
+   data-plain="1" on a <select> to leave it alone. #}
+<style>
+.ssPanel{position:fixed;z-index:10050;display:flex;flex-direction:column;overflow:hidden;background:var(--card,#fff);color:var(--text,#0f172a);
+    border:1px solid var(--border,#cbd5e1);border-radius:10px;box-shadow:0 16px 42px rgba(15,23,42,.28);font-size:14px;text-align:left}
+.ssPanel input.ssInput{flex:0 0 auto;width:calc(100% - 16px)!important;max-width:none!important;margin:8px!important;min-height:38px!important;
+    padding:8px 10px!important;font-size:16px!important;border-radius:7px;box-sizing:border-box}
+.ssList{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;min-height:36px}
+.ssRow{min-height:36px;box-sizing:border-box;padding:8px 12px;line-height:20px;cursor:pointer;overflow-wrap:anywhere}
+.ssRow.ssOn{font-weight:800}
+.ssRow.ssOn::after{content:" \2713";color:#16a34a}
+.ssRow.ssActive{background:var(--primary,#2563eb);color:#fff!important}
+.ssRow.ssActive.ssOn::after{color:#fff}
+.ssRow.ssOff{opacity:.45;cursor:default}
+.ssGroup{padding:8px 12px 3px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--muted,#64748b)}
+.ssEmpty{padding:10px 12px;color:var(--muted,#64748b)}
+</style>
+<script>
+(function(){
+    const ROW=36,LINES=10;
+    let panel=null,input=null,list=null,select=null,rows=[],active=-1,openedAt=0,natural=0;
+    const plain=t=>(t||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/\s+/g," ").trim();
+
+    function usable(target){
+        const s=target&&target.closest?target.closest("select"):null;
+        if(!s||s.disabled||s.multiple||s.size>1||s.dataset.plain==="1")return null;
+        if(s.closest("fieldset:disabled"))return null;
+        return s;
+    }
+    function optionShown(o){
+        if(o.hidden||o.style.display==="none")return false;
+        const g=o.parentElement;
+        return !(g&&g.tagName==="OPTGROUP"&&(g.hidden||g.style.display==="none"));
+    }
+    function optionOff(o){
+        const g=o.parentElement;
+        return o.disabled||(g&&g.tagName==="OPTGROUP"&&g.disabled);
+    }
+    // "Add new supplier..." and the like stay on the list whatever is typed.
+    const isAdd=o=>/^(\+|add (a |an )?new\b)/i.test(o.text.trim());
+
+    function draw(){
+        const typed=plain(input.value),words=typed?typed.split(" "):[];
+        let options=Array.from(select.options).filter(optionShown);
+        if(words.length){
+            const start=o=>plain(o.text).startsWith(typed)?0:
+                words.every(w=>plain(o.text).split(/[^a-z0-9]+/).some(x=>x.startsWith(w)))?1:2;
+            const found=options.filter(o=>!isAdd(o)&&o.value!==""&&words.every(w=>plain(o.text).includes(w)));
+            options=found.map((o,i)=>[start(o),i,o]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]).map(x=>x[2])
+                .concat(options.filter(isAdd));
+        }
+        list.textContent="";
+        rows=[];
+        let group=null;
+        options.forEach(o=>{
+            const g=o.parentElement.tagName==="OPTGROUP"?o.parentElement:null;
+            if(!words.length&&g!==group){
+                group=g;
+                if(g){
+                    const head=document.createElement("div");
+                    head.className="ssGroup";head.textContent=g.label;list.appendChild(head);
+                }
+            }
+            const row=document.createElement("div");
+            row.className="ssRow"+(o.selected?" ssOn":"")+(optionOff(o)?" ssOff":"")+(o.className?" "+o.className:"");
+            row.setAttribute("role","option");
+            row.setAttribute("aria-selected",o.selected?"true":"false");
+            row.textContent=o.text.trim()||" ";
+            row.ssOption=o;
+            list.appendChild(row);
+            rows.push(row);
+        });
+        if(!rows.length||(words.length&&rows.every(r=>isAdd(r.ssOption)))){
+            const none=document.createElement("div");
+            none.className="ssEmpty";none.textContent=words.length?"Nothing found for that.":"This list is empty.";
+            list.insertBefore(none,list.firstChild);
+        }
+        active=words.length?rows.findIndex(r=>!r.classList.contains("ssOff")):rows.findIndex(r=>r.ssOption.selected);
+        mark(true);
+    }
+    function mark(scroll){
+        rows.forEach((r,i)=>r.classList.toggle("ssActive",i===active));
+        if(scroll&&rows[active]){
+            const r=rows[active];
+            if(r.offsetTop<list.scrollTop+list.offsetTop)list.scrollTop=r.offsetTop-list.offsetTop;
+            else if(r.offsetTop+r.offsetHeight>list.scrollTop+list.offsetTop+list.clientHeight)
+                list.scrollTop=r.offsetTop+r.offsetHeight-list.offsetTop-list.clientHeight;
+        }
+    }
+    function move(step){
+        let i=active;
+        do{i+=step;}while(rows[i]&&rows[i].classList.contains("ssOff"));
+        if(rows[i]){active=i;mark(true);}
+    }
+    // Below the dropdown, or above it when there is more room there.
+    function place(){
+        if(!panel)return;
+        if(!select.isConnected||!select.getClientRects().length){close();return;}
+        const r=select.getBoundingClientRect(),vv=window.visualViewport;
+        const top0=vv?vv.offsetTop:0,h=vv?vv.height:window.innerHeight,w=document.documentElement.clientWidth;
+        if(r.bottom<top0-4||r.top>top0+h+4){close();return;}
+        const want=54+ROW*LINES+2;
+        const below=top0+h-r.bottom-10,above=r.top-top0-10;
+        const up=below<Math.min(want,240)&&above>below;
+        const max=Math.max(150,Math.min(want,up?above:below));
+        panel.style.maxHeight=max+"px";
+        const width=Math.min(Math.max(r.width,260,natural),w-16);
+        panel.style.width=width+"px";
+        panel.style.left=Math.max(8,Math.min(r.left,w-width-8))+"px";
+        if(up){panel.style.top="";panel.style.bottom=(window.innerHeight-r.top+4)+"px";}
+        else{panel.style.bottom="";panel.style.top=Math.min(r.bottom+4,top0+h-max-4)+"px";}
+    }
+    function close(back){
+        if(!panel)return;
+        const s=select,p=panel;
+        panel=input=list=select=null;rows=[];active=-1;
+        p.remove();
+        s.removeAttribute("aria-expanded");
+        if(back)s.focus({preventScroll:true});
+    }
+    function pick(row){
+        if(!row||row.classList.contains("ssOff"))return;
+        const s=select,o=row.ssOption,changed=!o.selected;
+        close(true);
+        if(!changed)return; // the same as a normal dropdown: no change, no save
+        o.selected=true;
+        s.dispatchEvent(new Event("input",{bubbles:true}));
+        s.dispatchEvent(new Event("change",{bubbles:true}));
+    }
+    function open(s,first,touch){
+        close();
+        select=s;openedAt=Date.now();
+        panel=document.createElement("div");
+        panel.className="ssPanel";
+        input=document.createElement("input");
+        input.className="ssInput";input.type="text";input.autocomplete="off";input.spellcheck=false;
+        input.setAttribute("autocorrect","off");input.setAttribute("autocapitalize","off");
+        input.placeholder="Type to search";input.setAttribute("aria-label","Type to search this list");
+        input.value=first||"";
+        list=document.createElement("div");
+        list.className="ssList";list.setAttribute("role","listbox");
+        panel.appendChild(input);panel.appendChild(list);
+        document.body.appendChild(panel);
+        s.setAttribute("aria-expanded","true");
+        // what happens in here is not a click "outside" of a box on the page
+        ["mousedown","pointerdown","click","touchstart","touchend","input","change"].forEach(n=>
+            panel.addEventListener(n,e=>e.stopPropagation()));
+        list.addEventListener("mousedown",e=>e.preventDefault());
+        list.addEventListener("click",e=>{
+            // the tap that opened the list must not also choose from it
+            if(Date.now()-openedAt<350&&touch)return;
+            pick(e.target.closest(".ssRow"));
+        });
+        list.addEventListener("mousemove",e=>{
+            const i=rows.indexOf(e.target.closest(".ssRow"));
+            if(i>=0&&i!==active&&!rows[i].classList.contains("ssOff")){active=i;mark(false);}
+        });
+        input.addEventListener("input",()=>{draw();list.scrollTop=0;place();});
+        input.addEventListener("keydown",e=>{
+            e.stopPropagation();
+            if(e.key==="ArrowDown"){e.preventDefault();move(1);}
+            else if(e.key==="ArrowUp"){e.preventDefault();move(-1);}
+            else if(e.key==="Enter"){e.preventDefault();if(rows[active])pick(rows[active]);}
+            else if(e.key==="Escape"){e.preventDefault();close(true);}
+            else if(e.key==="Tab")close(true);
+        });
+        // size it before choosing where to scroll
+        natural=0;place();draw();
+        // wide enough for the longest name, so each one takes a single line
+        panel.style.width="max-content";
+        natural=Math.min(520,Math.ceil(panel.getBoundingClientRect().width)+20);
+        place();mark(true);
+        // On a phone the keyboard would cover a short list, so it waits for a tap.
+        if(!touch||rows.length>LINES)input.focus({preventScroll:true});
+    }
+
+    document.addEventListener("mousedown",e=>{
+        if(panel&&panel.contains(e.target))return;
+        const s=e.button===0?usable(e.target):null;
+        if(s){
+            e.preventDefault();
+            if(s===select){if(Date.now()-openedAt>350)close(true);}
+            else open(s,"",false);
+        }else close();
+    },true);
+    // Touch: a tap opens it, a scroll that starts on it does not.
+    let tap=null;
+    document.addEventListener("touchstart",e=>{
+        const s=e.touches.length===1?usable(e.target):null;
+        tap=s?{s:s,x:e.touches[0].clientX,y:e.touches[0].clientY}:null;
+        if(panel&&!s&&!panel.contains(e.target))close();
+    },{capture:true,passive:true});
+    document.addEventListener("touchmove",e=>{
+        if(tap&&Math.hypot(e.touches[0].clientX-tap.x,e.touches[0].clientY-tap.y)>10)tap=null;
+    },{capture:true,passive:true});
+    document.addEventListener("touchend",e=>{
+        if(!tap)return;
+        const s=tap.s;tap=null;
+        if(usable(e.target)!==s)return;
+        if(e.cancelable)e.preventDefault();
+        if(s===select)close(true);else open(s,"",true);
+    },{capture:true,passive:false});
+    document.addEventListener("keydown",e=>{
+        if(e.ctrlKey||e.metaKey)return;
+        const s=e.target&&e.target.tagName==="SELECT"?usable(e.target):null;
+        if(!s)return;
+        if(["Enter"," ","ArrowDown","ArrowUp","F4"].includes(e.key)){e.preventDefault();open(s,"",false);}
+        else if(e.key.length===1&&!e.altKey){e.preventDefault();open(s,e.key,false);}
+    },true);
+    window.addEventListener("resize",place);
+    window.addEventListener("scroll",e=>{if(panel&&!(e.target.nodeType===1&&panel.contains(e.target)))place();},true);
+    if(window.visualViewport)window.visualViewport.addEventListener("resize",place);
+})();
+</script>

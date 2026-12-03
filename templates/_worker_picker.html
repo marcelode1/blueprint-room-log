@@ -1,0 +1,173 @@
+{# Choose workers by typing a name, as many as you want. Include once per page;
+   it takes over every .workerPicker box of checkboxes. The checkboxes stay in
+   the form and still hold the answer. #}
+<style>
+.wpBox{position:relative;max-width:520px;margin:4px 0 12px}
+.wpBox .wpInput{width:100%;max-width:none;margin:0}
+.wpList{position:absolute;left:0;right:0;top:100%;margin-top:4px;z-index:120;max-height:402px;overflow:auto;background:var(--card);
+    color:var(--text);border:1px solid var(--border);border-radius:10px;box-shadow:0 14px 34px rgba(15,23,42,.22)}
+.wpList[hidden]{display:none}
+.wpRow{display:flex;gap:10px;align-items:center;min-height:40px;box-sizing:border-box;padding:6px 12px;cursor:pointer;border-bottom:1px solid var(--border)}
+.wpRow:last-child{border-bottom:0}
+.wpRow.wpActive,.wpRow:hover{background:rgba(37,99,235,.12)}
+.wpMark{flex:0 0 20px;width:20px;height:20px;border:2px solid var(--border);border-radius:5px;display:flex;align-items:center;justify-content:center;
+    font-size:13px;font-weight:900;color:#fff}
+.wpRow.wpOn .wpMark{background:#16a34a;border-color:#16a34a}
+.wpName{font-weight:700}
+.wpText{min-width:0;flex:1 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wpMail{margin-left:10px;font-size:12px;font-weight:400;color:var(--muted)}
+.wpEmpty{padding:11px 12px;color:var(--muted)}
+.wpChosen{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
+.wpChosen:empty{display:none}
+.wpChip{display:inline-flex;align-items:center;gap:8px;background:#dcfce7;color:#14532d;border:1px solid #86efac;border-radius:999px;padding:6px 8px 6px 14px;font-weight:700}
+.wpChip span{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;font-size:17px;line-height:1}
+.wpChip span:hover,.wpChip span:focus{background:#bbf7d0}
+body.dark .wpChip{background:#14532d;color:#dcfce7;border-color:#166534}
+body.dark .wpChip span:hover{background:#166534}
+@media(max-width:760px){.wpBox{max-width:none}.wpRow{padding:13px 12px}}
+</style>
+<script>
+(function(){
+    const plain=t=>(t||"").toString().normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
+    // Every word typed must start a word of the name (or of the email).
+    function matches(person,typed){
+        const words=plain(person.name+" "+person.mail).split(/[\s@._-]+/);
+        return plain(typed).split(/\s+/).every(w=>!w||words.some(x=>x.startsWith(w)));
+    }
+    function build(opts){
+        const box=document.createElement("div");
+        box.className="wpBox";
+        const input=document.createElement("input");
+        input.type="text";input.className="wpInput";input.autocomplete="off";
+        input.placeholder="Type a worker's name";
+        input.setAttribute("role","combobox");input.setAttribute("aria-expanded","false");
+        input.setAttribute("aria-label",opts.label||"Worker");
+        const list=document.createElement("div");
+        list.className="wpList";list.hidden=true;list.setAttribute("role","listbox");
+        box.appendChild(input);box.appendChild(list);
+        let active=-1,shown=[];
+        function draw(){
+            shown=opts.people.filter(p=>matches(p,input.value));
+            if(active>=shown.length)active=shown.length-1;
+            list.innerHTML="";
+            shown.forEach((p,i)=>{
+                const row=document.createElement("div");
+                row.className="wpRow"+(opts.isOn(p)?" wpOn":"")+(i===active?" wpActive":"");
+                row.setAttribute("role","option");
+                row.setAttribute("aria-selected",opts.isOn(p)?"true":"false");
+                const mark=document.createElement("span");
+                mark.className="wpMark";mark.textContent=opts.isOn(p)?"\u2713":"";
+                const text=document.createElement("span");
+                text.className="wpText";
+                const name=document.createElement("span");
+                name.className="wpName";name.textContent=p.name;text.appendChild(name);
+                if(p.mail){
+                    const mail=document.createElement("span");
+                    mail.className="wpMail";mail.textContent=p.mail;text.appendChild(mail);
+                }
+                row.appendChild(mark);row.appendChild(text);
+                // mousedown, so the box keeps the cursor and the list stays open
+                row.addEventListener("mousedown",e=>{e.preventDefault();choose(p);});
+                list.appendChild(row);
+            });
+            if(!shown.length){
+                const none=document.createElement("div");
+                none.className="wpEmpty";
+                none.textContent=opts.people.length?"No worker with that name.":"No workers found. Create users first.";
+                list.appendChild(none);
+            }
+        }
+        function open(){
+            draw();
+            if(!list.hidden)return;
+            list.hidden=false;input.setAttribute("aria-expanded","true");
+            // near the bottom of the screen, bring the whole list into view
+            if(list.getBoundingClientRect().bottom>window.innerHeight)
+                setTimeout(()=>{if(!list.hidden)list.scrollIntoView({block:"nearest"});},180);
+        }
+        function close(){list.hidden=true;active=-1;input.setAttribute("aria-expanded","false");}
+        function choose(p){
+            opts.toggle(p);
+            input.value="";
+            active=-1;
+            open();
+        }
+        input.addEventListener("focus",open);
+        input.addEventListener("mousedown",()=>{if(list.hidden&&document.activeElement===input)open();});
+        input.addEventListener("input",()=>{active=input.value.trim()?0:-1;open();});
+        input.addEventListener("blur",()=>{
+            input.value="";
+            close();
+        });
+        input.addEventListener("keydown",e=>{
+            if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+                e.preventDefault();
+                if(list.hidden)open();
+                if(!shown.length)return;
+                active=e.key==="ArrowDown"?Math.min(active+1,shown.length-1):Math.max(active-1,0);
+                draw();
+                const row=list.children[active];
+                if(row)row.scrollIntoView({block:"nearest"});
+            }else if(e.key==="Enter"){
+                e.preventDefault(); // never send the form from here
+                if(!list.hidden&&shown[active])choose(shown[active]);
+            }else if(e.key==="Escape"&&!list.hidden){
+                e.stopPropagation();close();
+            }
+        });
+        function refresh(){
+            if(!list.hidden)draw();
+        }
+        return {box,input,refresh};
+    }
+    function person(id,text){
+        const cut=text.indexOf(" - ");
+        const mail=cut<0?"":text.slice(cut+3).trim();
+        return {id:id,name:(cut<0?text:text.slice(0,cut)).trim(),
+                mail:/@projectonus\.invite$/i.test(mail)?"":mail};
+    }
+    document.querySelectorAll(".workerPicker").forEach(holder=>{
+        const inputs=Array.from(holder.querySelectorAll('input[type="checkbox"]'));
+        const people=inputs.map(i=>{
+            const p=person(i.value,(i.closest("label")||i).textContent.trim());
+            p.input=i;return p;
+        });
+        const chosen=document.createElement("div");
+        chosen.className="wpChosen";
+        const ui=build({people,label:"Workers",isOn:p=>p.input.checked,toggle:p=>{
+            p.input.checked=!p.input.checked;
+            p.input.dispatchEvent(new Event("change",{bubbles:true}));
+        }});
+        function drawChosen(){
+            chosen.innerHTML="";
+            people.filter(p=>p.input.checked).forEach(p=>{
+                const chip=document.createElement("div");
+                chip.className="wpChip";chip.appendChild(document.createTextNode(p.name));
+                const x=document.createElement("span");
+                x.textContent="\u00d7";x.tabIndex=0;x.setAttribute("role","button");
+                x.setAttribute("aria-label","Remove "+p.name);
+                const off=()=>{p.input.checked=false;p.input.dispatchEvent(new Event("change",{bubbles:true}));};
+                x.addEventListener("click",off);
+                x.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();off();}});
+                chip.appendChild(x);chosen.appendChild(chip);
+            });
+            ui.refresh();
+        }
+        inputs.forEach(i=>i.addEventListener("change",drawChosen));
+        holder.hidden=true;
+        holder.style.display="none";
+        holder.parentNode.insertBefore(ui.box,holder);
+        // the chosen names sit under the line, and the list opens below them
+        ui.input.after(chosen);
+        drawChosen();
+        const form=holder.closest("form");
+        if(form)form.addEventListener("submit",e=>{
+            if(inputs.some(i=>i.checked))return;
+            e.preventDefault();e.stopImmediatePropagation();
+            alert("Choose at least one worker.");
+            ui.box.scrollIntoView({block:"center"});
+            ui.input.focus();
+        },true);
+    });
+})();
+</script>
