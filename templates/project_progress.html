@@ -1,357 +1,253 @@
 {% extends "base.html" %}
 {% block content %}
-{% macro ic(key) -%}
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-{%- if key == 'pencil' -%}<path d="M12 20h9"/><path d="M16.5 3.5l4 4L7 21H3v-4L16.5 3.5z"/>
-{%- elif key == 'cart' -%}<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/>
-{%- elif key == 'coil' -%}<circle cx="11" cy="12" r="8"/><circle cx="11" cy="12" r="3"/><path d="M19 12h4"/>
-{%- elif key == 'rack' -%}<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01M6 18h.01"/>
-{%- elif key == 'device' -%}<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/>
-{%- elif key == 'gear' -%}<circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M19.1 4.9l-2.2 2.2M7.1 16.9l-2.2 2.2"/>
-{%- elif key == 'clipcheck' -%}<rect x="5" y="4" width="14" height="18" rx="2"/><path d="M9 2h6v4H9z"/><path d="M9 14l2 2 4-4"/>
-{%- elif key == 'flag' -%}<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/>
-{%- elif key == 'bolt' -%}<path d="M13 2L4 14h6l-1 8 9-12h-6z"/>
-{%- elif key == 'layers' -%}<path d="M12 2l10 6-10 6L2 8z"/><path d="M2 14l10 6 10-6"/>
-{%- elif key == 'brush' -%}<path d="M18 2l4 4L12 16l-5 1 1-5z"/><path d="M7 17c-2 0-3 1-4 4 2 .5 4 0 5-2"/>
-{%- elif key == 'tree' -%}<path d="M12 2l5 7h-3l4 6h-4v7h-4v-7H6l4-6H7z"/>
-{%- elif key == 'doc' -%}<path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6"/>
-{%- elif key == 'wrench' -%}<path d="M14.7 6.3a4.5 4.5 0 1 0-5 5L3 18v3h3l6.7-6.7a4.5 4.5 0 0 0 5-5l-3 3-2.5-2.5z"/>
-{%- elif key == 'network' -%}<rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="17" width="6" height="5" rx="1"/><rect x="16" y="17" width="6" height="5" rx="1"/><path d="M12 7v5M12 12H5v5M12 12h7v5"/>
-{%- elif key == 'wifi' -%}<path d="M2 9a15 15 0 0 1 20 0"/><path d="M5.5 12.5a10 10 0 0 1 13 0"/><path d="M9 16a5 5 0 0 1 6 0"/><path d="M12 19.5h.01"/>
-{%- elif key == 'cam' -%}<rect x="2" y="7" width="13" height="10" rx="2"/><path d="M23 7l-8 5 8 5V7z"/>
-{%- elif key == 'monitor' -%}<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>
-{%- elif key == 'bulb' -%}<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 1 4.2 12.6c-.8.6-1.2 1.3-1.2 2.4h-6c0-1.1-.4-1.8-1.2-2.4A7 7 0 0 1 12 2z"/>
-{%- elif key == 'cardkey' -%}<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>
-{%- elif key == 'intercom' -%}<rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="9" r="2.5"/><path d="M10 16h4"/>
-{%- elif key == 'panel' -%}<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 6h6M9 10h6M9 14h3"/>
-{%- elif key == 'target' -%}<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12h.01"/>
-{%- elif key == 'worker' -%}<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 8 0 0 1 16 0v1"/>
-{%- elif key == 'alert' -%}<rect x="5" y="4" width="14" height="18" rx="2"/><path d="M9 2h6v4H9z"/><path d="M12 10v4M12 17h.01"/>
-{%- elif key == 'folder' -%}<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
-{%- elif key == 'pin' -%}<path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>
-{%- elif key == 'calendar' -%}<rect x="3" y="5" width="18" height="17" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/>
-{%- elif key == 'info' -%}<circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 12v5"/>
-{%- elif key == 'house' -%}<path d="M3 11l9-7 9 7"/><path d="M5 10v11h14V10"/><path d="M9.5 6.5a4 4 0 0 1 5 0"/>
-{%- elif key == 'clipboard' -%}<rect x="5" y="4" width="14" height="18" rx="2"/><path d="M9 2h6v4H9z"/>
-{%- else -%}<path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/>
-{%- endif -%}
-</svg>
-{%- endmacro %}
-{% macro phase_key(name) -%}
-{%- set n = name|lower -%}
-{%- if 'design' in n or 'engineer' in n %}pencil
-{%- elif 'permit' in n or 'approval' in n %}doc
-{%- elif 'procure' in n or 'material' in n %}cart
-{%- elif 'wire' in n or 'rough' in n %}coil
-{%- elif 'rack' in n or 'equipment' in n %}rack
-{%- elif 'trim' in n or 'device' in n or 'fixture' in n %}device
-{%- elif 'program' in n or 'integrat' in n or 'mep' in n %}gear
-{%- elif 'test' in n or 'commission' in n or 'inspect' in n %}clipcheck
-{%- elif 'training' in n or 'handover' in n or 'punch' in n or 'walkthrough' in n %}flag
-{%- elif 'power' in n or 'service' in n or 'panel' in n or 'underground' in n or 'slab' in n %}bolt
-{%- elif 'foundation' in n or 'framing' in n or 'drywall' in n or 'insulation' in n or 'structural' in n %}layers
-{%- elif 'finish' in n %}brush
-{%- elif 'exterior' in n or 'site' in n or 'landscap' in n %}tree
-{%- else %}wrench
-{%- endif -%}
-{%- endmacro %}
-{% macro scope_key(label) -%}
-{%- set n = label|lower -%}
-{%- if 'network' in n or 'coordination' in n %}network
-{%- elif 'wi-fi' in n or 'wifi' in n %}wifi
-{%- elif 'camera' in n or 'surveillance' in n %}cam
-{%- elif 'audio' in n or 'video' in n %}monitor
-{%- elif 'light' in n %}bulb
-{%- elif 'access' in n %}cardkey
-{%- elif 'intercom' in n or 'door' in n %}intercom
-{%- elif 'rack' in n or 'equipment' in n %}rack
-{%- elif 'panel' in n or 'breaker' in n %}panel
-{%- elif 'service' in n or 'circuit' in n or 'ground' in n %}bolt
-{%- elif 'recept' in n or 'device' in n or 'fixture' in n %}device
-{%- elif 'inspection' in n or 'final' in n %}clipcheck
-{%- elif 'permit' in n %}doc
-{%- elif 'structural' in n or 'foundation' in n or 'mep' in n %}layers
-{%- elif 'roof' in n %}house
-{%- elif 'finish' in n %}brush
-{%- elif 'site' in n or 'landscap' in n %}tree
-{%- else %}check
-{%- endif -%}
-{%- endmacro %}
-
-<div class="card noPrint">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
-        <div>
-            <h2 style="margin-bottom:2px">Project Progress</h2>
-            <p class="muted" style="margin:0">Phases update automatically from tagged tasks; switch any phase to Manual to set it yourself.</p>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" onclick="window.print()">Print / Save PDF</button>
-        </div>
+<div class="pgHead">
+    <div>
+        <h2>{{ project.name }}</h2>
+        <p>Project progress</p>
     </div>
-</div>
-
-<div class="pgSheet">
-    <div class="pgMasthead">
-        <span class="pgMastIcon">{{ ic('house') }}</span>
-        <div>
-            <h1 class="pgTitle">{{ project.name }}</h1>
-            <p class="pgSub">Project Status Dashboard</p>
-        </div>
-    </div>
-
-    <div class="pgInfoStrip">
-        <div class="pgInfoItem"><span class="pgInfoIcon">{{ ic('folder') }}</span><div><span>Project:</span><strong>{{ project.name }}</strong></div></div>
-        <div class="pgInfoItem"><span class="pgInfoIcon">{{ ic('pin') }}</span><div><span>Location:</span><strong>{{ project.job_city or project.job_address or project.customer_city or project.customer_address or '-' }}</strong></div></div>
-        <div class="pgInfoItem"><span class="pgInfoIcon">{{ ic('worker') }}</span><div><span>Manager:</span><strong>{{ manager_name or '-' }}</strong></div></div>
-        <div class="pgInfoItem"><span class="pgInfoIcon">{{ ic('calendar') }}</span><div><span>Update:</span><strong>{{ today_label }}</strong></div></div>
-    </div>
-
-    <div class="pgMain">
-        <div class="pgPanel">
-            <div class="pgPanelGrid">
-                <div class="pgDonutWrap">
-                    <div class="pgDonut" style="--pct: {{ overall }}">
-                        <div class="pgDonutInner">
-                            <span class="pgDonutLabel">Overall<br>Completion</span>
-                            <strong>{{ overall }}%</strong>
-                        </div>
-                    </div>
-                </div>
-                <div class="pgPhases" id="pgPhases">
-                    {% if phases %}
-                        {% if is_main_admin() %}
-                        <div class="pgPhaseTools noPrint">
-                            <button type="button" class="btn-secondary" id="pgEditToggle">&#9998; Edit Phases</button>
-                        </div>
-                        {% endif %}
-                        {% for ph in phases %}
-                        <div class="pgPhaseRow" title="{{ 'Manual' if ph.mode == 'manual' else ph.source }}">
-                            <span class="pgPhaseNum">{{ loop.index }}</span>
-                            <span class="pgPhaseIcon">{{ ic(phase_key(ph.name)|trim) }}</span>
-                            <span class="pgPhaseName">{{ ph.name }}</span>
-                            <div class="pgBar"><div class="pgBarFill {% if ph.pct >= 100 %}full{% endif %}" style="width: {{ ph.pct }}%"></div></div>
-                            <strong class="pgPhasePct">{{ ph.pct }}%</strong>
-                            {% if is_main_admin() %}
-                            <div class="pgPhaseEdit noPrint">
-                                <span class="muted">{{ 'Manual' if ph.mode == 'manual' else ph.source }}</span>
-                                <form method="post" action="{{ url_for('update_project_phase', project_id=project.id, phase_id=ph.id) }}" class="pgPhaseForm">
-                                    <select name="mode">
-                                        <option value="auto" {% if ph.mode != 'manual' %}selected{% endif %}>Auto (tasks)</option>
-                                        <option value="manual" {% if ph.mode == 'manual' %}selected{% endif %}>Manual</option>
-                                    </select>
-                                    <input type="number" name="manual_pct" min="0" max="100" step="1" value="{{ ph.manual_pct|round|int }}" title="Manual %">
-                                    <button type="submit" name="action" value="save">Set</button>
-                                    <button type="submit" name="action" value="delete" class="pgDelete" onclick="return confirm('Remove this phase?');">&times;</button>
-                                </form>
-                            </div>
-                            {% endif %}
-                        </div>
-                        {% endfor %}
-                    {% else %}
-                        <p class="muted">No phases yet.{% if is_main_admin() %} Apply a template to start:{% endif %}</p>
-                        {% if is_main_admin() %}
-                        <div style="display:flex;gap:8px;flex-wrap:wrap">
-                            {% for key, tpl in phase_templates.items() %}
-                            <form method="post" action="{{ url_for('apply_progress_template', project_id=project.id) }}">
-                                <input type="hidden" name="template_key" value="{{ key }}">
-                                <button type="submit" class="btn-secondary">{{ tpl.label }}</button>
-                            </form>
-                            {% endfor %}
-                        </div>
-                        {% endif %}
-                    {% endif %}
-                    {% if is_main_admin() and phases %}
-                    <form method="post" action="{{ url_for('add_project_phase', project_id=project.id) }}" class="pgAddForm pgPhaseEdit noPrint">
-                        <input name="name" placeholder="Add another phase" style="margin:0">
-                        <button type="submit" class="btn-secondary" style="margin:0">Add Phase</button>
-                    </form>
-                    {% endif %}
-                </div>
-            </div>
-        </div>
-
-        <aside class="pgScope">
-            <div class="pgScopeHead"><span class="pgScopeHeadIcon">{{ ic('clipboard') }}</span> Scope Items</div>
-            <div class="pgScopeList">
-                {% for item in scope_items %}
-                <div class="pgScopeRow">
-                    {% if is_main_admin() %}
-                    <form method="post" action="{{ url_for('update_scope_item', project_id=project.id, item_id=item.id) }}" style="margin:0;display:flex;gap:10px;align-items:center;flex:1;min-width:0">
-                        <button type="submit" class="pgScopeCheck {% if item.done %}done{% endif %}" title="Toggle">{% if item.done %}&#10003;{% endif %}</button>
-                        <span class="pgScopeIcon">{{ ic(scope_key(item.label)|trim) }}</span>
-                        <span class="pgScopeLabel">{{ item.label }}</span>
-                    </form>
-                    <form method="post" action="{{ url_for('update_scope_item', project_id=project.id, item_id=item.id) }}" class="noPrint" style="margin:0">
-                        <input type="hidden" name="action" value="delete">
-                        <button type="submit" class="pgScopeDelete" onclick="return confirm('Remove this scope item?');">&times;</button>
-                    </form>
-                    {% else %}
-                    <span class="pgScopeCheck {% if item.done %}done{% endif %}">{% if item.done %}&#10003;{% endif %}</span>
-                    <span class="pgScopeIcon">{{ ic(scope_key(item.label)|trim) }}</span>
-                    <span class="pgScopeLabel">{{ item.label }}</span>
-                    {% endif %}
-                </div>
-                {% else %}
-                <p class="muted" style="padding:10px">No scope items yet.</p>
-                {% endfor %}
-            </div>
-            {% if is_main_admin() %}
-            <form method="post" action="{{ url_for('add_scope_item', project_id=project.id) }}" class="pgAddForm noPrint" style="padding:10px">
-                <input name="label" placeholder="Add scope item" style="margin:0">
-                <button type="submit" class="btn-secondary" style="margin:0">Add</button>
-            </form>
-            {% endif %}
-        </aside>
-    </div>
-
-    <div class="pgFocusStrip">
-        <div class="pgFocusLead">
-            <span class="pgFocusLeadIcon">{{ ic('target') }}</span>
-            <span>Current<br>Focus</span>
-        </div>
-        <div class="pgFocusBox pgFocusBlue">
-            <span class="pgFocusIcon pgFocusIconBlue">{{ ic('worker') }}</span>
-            <div><span>In Progress:</span><p>{{ focus_text }}</p></div>
-        </div>
-        <div class="pgFocusBox pgFocusAmber">
-            <span class="pgFocusIcon pgFocusIconAmber">{{ ic('rack') }}</span>
-            <div><span>Upcoming:</span><p>{{ upcoming_text }}</p></div>
-        </div>
-        <div class="pgFocusBox pgFocusRed">
-            <span class="pgFocusIcon pgFocusIconRed">{{ ic('alert') }}</span>
-            <div><span>Open Items:</span><p>{{ open_text }}</p></div>
-        </div>
-    </div>
-
-    <div class="pgFooterBar">
-        <span class="pgFooterIcon">{{ ic('info') }}</span>
-        This report is a visual progress summary generated by ProjectONus on {{ today_label }}.
+    <div class="pgHeadBtns noPrint">
+        {% if is_main_admin() %}
+        <button type="button" class="btn-secondary" data-pg-open="pgSetup">Set Up Phases</button>
+        <button type="button" class="btn-secondary" data-pg-open="pgShare">Customer Link</button>
+        {% endif %}
+        <button type="button" class="btn-secondary" onclick="window.print()">Print / PDF</button>
     </div>
 </div>
 
 {% if is_main_admin() %}
-<div class="card noPrint" style="max-width:1080px;margin-left:auto;margin-right:auto;margin-top:14px">
-    <details>
-        <summary style="cursor:pointer;font-weight:800">&#9998; Edit the In Progress / Upcoming / Open Items text</summary>
-        <p class="muted">These fill in automatically from tasks and orders. Type your own wording to override, or leave a box blank to keep the automatic text.</p>
-        <form method="post" action="{{ url_for('save_progress_focus', project_id=project.id) }}">
-            <div class="grid">
-                <div><label>In Progress</label><input name="progress_focus" value="{{ project.progress_focus or '' }}" placeholder="Auto: {{ focus_text }}"></div>
-                <div><label>Upcoming</label><input name="progress_upcoming" value="{{ project.progress_upcoming or '' }}" placeholder="Auto: {{ upcoming_text }}"></div>
-                <div><label>Open Items</label><input name="progress_open" value="{{ project.progress_open or '' }}" placeholder="Auto: {{ open_text }}"></div>
+<div class="card pgPanel noPrint" id="pgSetup" hidden>
+    <h3>Set Up Phases</h3>
+    <p class="muted">The bars fill in by themselves as tasks get finished and materials get installed. Here you choose the phases, their order and their dates. If you leave the dates empty, they come from the tasks.</p>
+
+    {% if progress.phases or progress.hidden %}
+    <div class="pgSpread">
+        <div><label>Project starts</label><input type="date" id="pgSpreadStart"></div>
+        <div><label>Project finishes</label><input type="date" id="pgSpreadEnd"></div>
+        <button type="button" class="btn-secondary" id="pgSpreadBtn">Fill In All Dates</button>
+        <span class="muted">Splits the time evenly. You can change any date after.</span>
+    </div>
+
+    <form method="post" action="{{ url_for('save_progress_phases', project_id=project.id) }}" id="pgForm">
+        <div id="pgRows">
+        {% for p in progress.phases + progress.hidden %}
+            <div class="pgRow {% if p.hidden %}pgRowOff{% endif %}">
+                <input type="hidden" name="phase_id" value="{{ p.id }}">
+                <div class="pgMove">
+                    <button type="button" data-move="-1" aria-label="Move up" title="Move up">&#9650;</button>
+                    <button type="button" data-move="1" aria-label="Move down" title="Move down">&#9660;</button>
+                </div>
+                <input type="color" name="color_{{ p.id }}" value="{{ p.hue or p.color or '#2563eb' }}" aria-label="Color" title="Color">
+                <div class="pgName"><label>Phase</label><input name="name_{{ p.id }}" value="{{ p.name }}" maxlength="80" required></div>
+                <div><label>Starts</label><input type="date" name="start_{{ p.id }}" value="{{ p.start_date or '' }}" data-start></div>
+                <div><label>Finishes</label><input type="date" name="end_{{ p.id }}" value="{{ p.end_date or '' }}" data-end></div>
+                <div class="pgMode"><label>Measured by</label>
+                    <select name="mode_{{ p.id }}" data-mode>
+                        {% for key, label in phase_modes.items() %}<option value="{{ key }}" {% if p.mode == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                    </select></div>
+                <div class="pgPct" {% if p.mode != 'manual' %}hidden{% endif %}><label>% done</label><input type="number" name="pct_{{ p.id }}" min="0" max="100" step="1" value="{{ (p.manual_pct or 0)|round|int }}"></div>
+                <label class="pgCheck"><input type="checkbox" name="show_{{ p.id }}" value="1" data-show {% if not p.hidden %}checked{% endif %}> Show</label>
+                <label class="pgCheck pgRemove"><input type="checkbox" name="remove_{{ p.id }}" value="1" data-remove> Remove</label>
             </div>
-            <button type="submit">Save Summary Text</button>
+        {% endfor %}
+        </div>
+
+        <label style="margin-top:14px">Add phases <span class="muted" style="font-weight:400">(one per line)</span></label>
+        <textarea name="new_phases" rows="2" placeholder="e.g. Programming"></textarea>
+
+        {% if progress.links %}
+        <h4 class="pgSub">Where each material phase counts</h4>
+        <div class="pgLinks">
+            {% for link in progress.links %}
+            <div>
+                <label>{{ link.name }} <span class="muted" style="font-weight:400">({{ link.count }} material{{ '' if link.count == 1 else 's' }})</span></label>
+                <input type="hidden" name="link_name" value="{{ link.name }}">
+                <select name="link_phase">
+                    {% for p in progress.phases + progress.hidden %}<option value="{{ p.id }}" {% if p.id == link.phase_id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+                </select>
+            </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+        {% if progress.no_phase_count %}<p class="muted">{{ progress.no_phase_count }} of {{ progress.material_total }} materials have no phase yet, so they do not count in a bar. Choose their phase in the <a href="{{ url_for('project_materials', project_id=project.id) }}">project inventory</a>.</p>{% endif %}
+        <button type="submit">Save Phases</button>
+    </form>
+    {% endif %}
+
+    <h4 class="pgSub">Start from a list</h4>
+    <form method="post" action="{{ url_for('apply_progress_template', project_id=project.id) }}" class="pgInline">
+        <select name="template_key">
+            {% for key, tpl in phase_templates.items() %}<option value="{{ key }}">{{ tpl.label }}: {{ tpl.phases|join(', ') }}</option>{% endfor %}
+        </select>
+        <button type="submit" class="btn-secondary">Add These Phases</button>
+    </form>
+    {% if progress.phases %}
+    <form method="post" action="{{ url_for('save_progress_template', project_id=project.id) }}" class="pgInline">
+        <input name="template_name" maxlength="60" placeholder="Name, e.g. My Smart Home Jobs" required>
+        <button type="submit" class="btn-secondary">Save This List for Other Projects</button>
+    </form>
+    {% endif %}
+
+    <details class="pgScope">
+        <summary>Scope checklist ({{ scope_items|selectattr('done')|list|length }} of {{ scope_items|length }} checked)</summary>
+        <p class="muted">Only your team sees this list. It does not change the bars.</p>
+        {% for item in scope_items %}
+        <div class="pgScopeRow">
+            <form method="post" action="{{ url_for('update_scope_item', project_id=project.id, item_id=item.id) }}">
+                <button type="submit" class="pgScopeBtn {% if item.done %}pgScopeDone{% endif %}">{% if item.done %}&#10003;{% else %}&nbsp;{% endif %}</button> {{ item.label }}
+            </form>
+            <form method="post" action="{{ url_for('update_scope_item', project_id=project.id, item_id=item.id) }}">
+                <input type="hidden" name="action" value="delete">
+                <button type="submit" class="btn-secondary pgSmall" onclick="return confirm('Remove this item?')">Remove</button>
+            </form>
+        </div>
+        {% endfor %}
+        <form method="post" action="{{ url_for('add_scope_item', project_id=project.id) }}" class="pgInline">
+            <input name="label" maxlength="80" placeholder="Add an item">
+            <button type="submit" class="btn-secondary">Add</button>
         </form>
     </details>
 </div>
+
+<div class="card pgPanel noPrint" id="pgShare" hidden>
+    <h3>Customer Link</h3>
+    {% if public_url %}
+    <p class="muted">Anyone with this link can see the progress, without signing in. They cannot change anything, and they do not see prices, task names or material names.</p>
+    <div class="pgInline">
+        <input id="pgLink" value="{{ public_url }}" readonly>
+        <button type="button" class="btn-secondary" id="pgCopy">Copy Link</button>
+        <a class="btn-link btn-secondary" href="{{ public_url }}" target="_blank" rel="noopener">Open It</a>
+    </div>
+    <form method="post" action="{{ url_for('share_progress', project_id=project.id) }}" class="pgInline">
+        <input type="hidden" name="action" value="email">
+        <input name="email" value="{{ project.customer_email or '' }}" placeholder="Customer email">
+        <button type="submit">Email the Link</button>
+    </form>
+    {% else %}
+    <p class="muted">The customer link is off. Turn it on to get a private page you can send to the customer.</p>
+    <form method="post" action="{{ url_for('share_progress', project_id=project.id) }}">
+        <input type="hidden" name="action" value="on">
+        <button type="submit">Turn On Customer Link</button>
+    </form>
+    {% endif %}
+    <form method="post" action="{{ url_for('share_progress', project_id=project.id) }}">
+        <h4 class="pgSub">What the customer sees</h4>
+        <label class="pgCheck"><input type="checkbox" name="show_dates" value="1" {% if project.progress_show_dates is not false %}checked{% endif %}> Dates</label>
+        <label class="pgCheck"><input type="checkbox" name="show_updates" value="1" {% if project.progress_show_updates is not false %}checked{% endif %}> Latest progress</label>
+        <label class="pgCheck"><input type="checkbox" name="show_late" value="1" {% if project.progress_show_late %}checked{% endif %}> Show when a phase is late</label>
+        <label>Message at the top <span class="muted" style="font-weight:400">(optional, your team sees it too)</span></label>
+        <textarea name="progress_note" rows="2" maxlength="600" placeholder="e.g. Rough-in inspection is on Tuesday.">{{ project.progress_note or '' }}</textarea>
+        <button type="submit">Save</button>
+    </form>
+    {% if public_url %}
+    <div class="pgInline">
+        <form method="post" action="{{ url_for('share_progress', project_id=project.id) }}"><input type="hidden" name="action" value="new">
+            <button type="submit" class="btn-secondary pgSmall" onclick="return confirm('Make a new link? The old one will stop working.')">Make a New Link</button></form>
+        <form method="post" action="{{ url_for('share_progress', project_id=project.id) }}"><input type="hidden" name="action" value="off">
+            <button type="submit" class="btn-secondary pgSmall" onclick="return confirm('Turn off the customer link?')">Turn Off Link</button></form>
+    </div>
+    {% endif %}
+</div>
+
+{% if not progress.phases %}
+<div class="card noPrint">
+    <h3>Choose the kind of job to start</h3>
+    <p class="muted">Pick the closest one. You can rename, add or remove phases after. Phases that come from D-Tools show here by themselves.</p>
+    <form method="post" action="{{ url_for('apply_progress_template', project_id=project.id) }}" class="pgInline">
+        <select name="template_key">
+            {% for key, tpl in phase_templates.items() %}<option value="{{ key }}">{{ tpl.label }}</option>{% endfor %}
+        </select>
+        <button type="submit">Start</button>
+    </form>
+</div>
+{% endif %}
 {% endif %}
 
+{% include "_progress_board.html" %}
+
 <style>
-.pgSheet{max-width:1080px;margin:0 auto;background:#fff;border:1px solid var(--border);border-radius:16px;padding:20px 22px;box-shadow:0 4px 18px rgba(15,23,42,.08);-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.pgSheet svg{width:100%;height:100%;display:block}
-.pgMasthead{display:flex;align-items:center;gap:16px}
-.pgMastIcon{flex:0 0 64px;width:64px;height:64px;border-radius:50%;background:#1e3a8a;color:#fff;padding:15px;box-shadow:0 0 0 4px #dbeafe}
-.pgTitle{margin:0;font-size:34px;line-height:1.05;color:#1e3a8a;text-transform:uppercase;letter-spacing:.5px;font-weight:900}
-.pgSub{margin:4px 0 0;color:#475569;font-weight:700;font-size:16px;border-bottom:3px solid #2563eb;display:inline-block;padding-bottom:3px}
-.pgInfoStrip{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0;margin:16px 0;border:1px solid var(--border);border-radius:14px;background:#fff;box-shadow:0 2px 8px rgba(15,23,42,.05);overflow:hidden}
-.pgInfoItem{display:flex;align-items:center;gap:10px;padding:12px 14px;border-right:1px solid #e2e8f0;min-width:0}
-.pgInfoItem:last-child{border-right:0}
-.pgInfoIcon{flex:0 0 40px;width:40px;height:40px;border-radius:50%;background:#dbeafe;color:#1e3a8a;padding:9px}
-.pgInfoItem span{display:block;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#64748b}
-.pgInfoItem strong{font-size:14.5px;color:#0f172a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
-.pgMain{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:14px;align-items:start}
-.pgPanel{border:1px solid var(--border);border-radius:14px;padding:16px;box-shadow:0 2px 8px rgba(15,23,42,.05);background:#fff}
-.pgPanelGrid{display:grid;grid-template-columns:220px minmax(0,1fr);gap:18px;align-items:start}
-.pgDonutWrap{display:flex;justify-content:center;padding-top:14px}
-.pgDonut{--pct:0;width:190px;height:190px;border-radius:50%;background:conic-gradient(#2563eb calc(var(--pct) * 1%), #e2e8f0 0);display:flex;align-items:center;justify-content:center}
-.pgDonutInner{width:138px;height:138px;border-radius:50%;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;box-shadow:inset 0 0 0 1px #eef2f7}
-.pgDonutLabel{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:#475569}
-.pgDonutInner strong{font-size:44px;color:#0f172a;line-height:1}
-.pgPhaseTools{display:flex;justify-content:flex-end;margin-bottom:4px}
-.pgPhaseTools button{margin:0;min-height:30px;padding:4px 12px;font-size:12.5px}
-.pgPhaseRow{display:grid;grid-template-columns:28px 38px minmax(140px,205px) minmax(0,1fr) 54px;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid #eef2f7}
-.pgPhaseRow:last-of-type{border-bottom:0}
-.pgPhaseNum{width:26px;height:26px;border-radius:50%;background:#1e3a8a;color:#fff;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center}
-.pgPhaseIcon{width:36px;height:36px;border-radius:9px;border:1.5px solid #94a3b8;color:#1e293b;padding:6px;background:#fff}
-.pgPhaseName{font-weight:700;color:#0f172a;font-size:14.5px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pgBar{height:14px;border-radius:999px;background:#e2e8f0;overflow:hidden;min-width:60px}
-.pgBarFill{height:100%;border-radius:999px;background:#2563eb}
-.pgBarFill.full{background:#16a34a}
-.pgPhasePct{text-align:right;font-variant-numeric:tabular-nums;color:#0f172a;font-size:15px}
-.pgPhases .pgPhaseEdit{grid-column:1 / -1;display:none;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;padding:6px 10px}
-.pgPhases.pgEditing .pgPhaseEdit{display:flex}
-.pgPhaseForm{display:flex;gap:6px;align-items:center;margin:0}
-.pgPhaseForm select{width:auto;min-height:28px;padding:2px 6px;margin:0;font-size:12px}
-.pgPhaseForm input{width:60px;min-height:28px;padding:2px 6px;margin:0;font-size:12px}
-.pgPhaseForm button{min-height:28px;padding:2px 10px;margin:0;font-size:12px}
-.pgDelete{background:transparent!important;color:#dc2626!important;border:1px solid #fca5a5!important}
-.pgAddForm{display:flex;gap:8px;margin-top:12px}
-.pgScope{border:1px solid var(--border);border-radius:14px;overflow:hidden;box-shadow:0 2px 8px rgba(15,23,42,.05);background:#fff}
-.pgScopeHead{background:#1e3a8a;color:#fff;font-weight:900;font-size:17px;padding:12px 16px;display:flex;align-items:center;gap:10px}
-.pgScopeHeadIcon{flex:0 0 22px;width:22px;height:22px}
-.pgScopeList{padding:4px 12px}
-.pgScopeRow{display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid #eef2f7}
-.pgScopeRow:last-child{border-bottom:0}
-.pgScopeCheck{flex:0 0 24px;width:24px!important;height:24px;min-height:0!important;border-radius:50%;border:2px solid #cbd5e1;background:#fff;color:#fff;font-size:13px;font-weight:900;display:flex;align-items:center;justify-content:center;padding:0!important;margin:0!important;cursor:pointer}
-.pgScopeCheck.done{background:#16a34a;border-color:#16a34a}
-.pgScopeIcon{flex:0 0 26px;width:26px;height:26px;color:#334155;padding:2px}
-.pgScopeLabel{font-weight:700;font-size:14px;color:#0f172a;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pgScopeDelete{background:transparent!important;border:0!important;color:#94a3b8!important;font-size:16px;min-height:0!important;padding:2px 6px!important;margin:0!important;width:auto!important}
-.pgFocusStrip{display:grid;grid-template-columns:150px repeat(3,minmax(0,1fr));gap:12px;margin-top:14px;align-items:stretch}
-.pgFocusLead{background:#1e3a8a;color:#fff;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:12px;font-weight:900;text-transform:uppercase;font-size:15px;text-align:center;line-height:1.2}
-.pgFocusLeadIcon{width:44px;height:44px}
-.pgFocusBox{display:flex;align-items:center;gap:12px;border:1px solid var(--border);border-left-width:5px;border-radius:14px;padding:12px 14px;box-shadow:0 2px 8px rgba(15,23,42,.05);background:#fff}
-.pgFocusIcon{flex:0 0 46px;width:46px;height:46px;border-radius:50%;padding:11px;color:#fff}
-.pgFocusIconBlue{background:#2563eb}
-.pgFocusIconAmber{background:#f59e0b}
-.pgFocusIconRed{background:#dc2626}
-.pgFocusBox span{display:block;font-size:12px;font-weight:900;text-transform:uppercase;letter-spacing:.03em}
-.pgFocusBox p{margin:2px 0 0;font-weight:600;font-size:13.5px;color:#0f172a}
-.pgFocusBlue{border-left-color:#2563eb}.pgFocusBlue span{color:#2563eb}
-.pgFocusAmber{border-left-color:#f59e0b}.pgFocusAmber span{color:#b45309}
-.pgFocusRed{border-left-color:#dc2626}.pgFocusRed span{color:#b91c1c}
-.pgFooterBar{margin-top:14px;background:#1e3a8a;color:#e2e8f0;border-radius:12px;padding:11px 16px;display:flex;align-items:center;justify-content:center;gap:10px;font-weight:600;font-size:13.5px}
-.pgFooterIcon{flex:0 0 20px;width:20px;height:20px}
-@media(max-width:1180px){
-    /* Stack the donut above the phases early so the bars stay long, like the sample. */
-    .pgPanelGrid{grid-template-columns:1fr}
-    .pgDonutWrap{padding-top:0;margin-bottom:6px}
-}
-@media(max-width:900px){
-    .pgMain{grid-template-columns:1fr}
-    .pgPanelGrid{grid-template-columns:1fr}
-    .pgDonutWrap{padding-top:0}
-    .pgFocusStrip{grid-template-columns:1fr}
-    .pgFocusLead{flex-direction:row;justify-content:flex-start;gap:12px}
-    .pgPhaseRow{grid-template-columns:24px 32px minmax(96px,132px) minmax(0,1fr) 44px;gap:8px}
-    .pgPhaseIcon{width:30px;height:30px;padding:5px}
-    .pgPhaseName{white-space:normal;font-size:13px;overflow:visible}
-    .pgPhasePct{font-size:13.5px}
-    .pgTitle{font-size:24px}
-    .pgInfoItem{border-right:0;border-bottom:1px solid #e2e8f0}
+.pgHead{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;max-width:1180px;margin:0 auto 14px}
+.pgHead h2{margin:0;font-size:26px;line-height:1.2;overflow-wrap:anywhere}.pgHead p{margin:2px 0 0;color:#475569}
+.pgHeadBtns{display:flex;gap:8px;flex-wrap:wrap}.pgHeadBtns button{margin:0;width:auto}
+.pgPanel{max-width:1180px;margin:0 auto 14px}
+.pgSub{margin:20px 0 6px;font-size:15px}
+.pgSpread{display:flex;gap:12px;flex-wrap:wrap;align-items:end;background:#f1f5f9;border-radius:10px;padding:12px 14px;margin:10px 0 14px}
+.pgSpread input{width:auto;margin:0}.pgSpread button{margin:0;width:auto}.pgSpread label{margin:0 0 3px}
+.pgRow{display:flex;gap:10px;flex-wrap:wrap;align-items:end;padding:12px 0;border-top:1px solid var(--border)}
+.pgRow label{margin:0 0 3px;font-size:13px}.pgRow input,.pgRow select{margin:0}
+.pgRow input[type=date]{width:150px}.pgRow input[type=color]{width:42px;height:42px;padding:3px;min-height:0}
+.pgName{flex:1 1 190px}.pgMode{flex:0 1 225px}.pgMode select{width:100%}.pgPct input{width:84px}
+.pgMove{display:flex;flex-direction:column;gap:2px}
+.pgMove button{margin:0!important;padding:0!important;width:32px!important;min-height:22px!important;height:22px;font-size:10px;background:#e2e8f0!important;color:#0f172a!important;border:0!important}
+.pgCheck{display:inline-flex!important;gap:7px;align-items:center;margin:0 14px 8px 0!important;font-weight:600;min-height:32px}
+.pgRow .pgCheck{margin:0!important}
+.pgCheck input{width:18px!important;height:18px;min-height:0!important;margin:0!important}
+.pgRemove{color:#b91c1c}
+.pgRowOff .pgName,.pgRowOff input[type=date],.pgRowOff .pgMode{opacity:.55}
+.pgLinks{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px 16px}.pgLinks select{width:100%;margin:0}
+.pgInline{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.pgInline input:not([type=hidden]),.pgInline select{flex:1 1 260px;margin:0;width:auto;min-width:0;max-width:100%}
+.pgInline button,.pgInline a{margin:0!important;width:auto!important}.pgInline form{margin:0}
+.pgSmall{min-height:34px!important;padding:5px 12px!important;font-size:13px!important;width:auto!important;margin:0!important}
+.pgScope{margin-top:20px}.pgScope summary{cursor:pointer;font-weight:700}
+.pgScopeRow{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--border)}.pgScopeRow form{margin:0}
+.pgScopeBtn{width:30px!important;min-height:30px!important;height:30px;padding:0!important;margin:0 8px 0 0!important;border-radius:50%!important;background:#fff!important;border:2px solid #94a3b8!important;color:#fff!important}
+.pgScopeDone{background:#15803d!important;border-color:#15803d!important}
+@media(max-width:700px){
+    .pgHeadBtns{width:100%}.pgHeadBtns button{flex:1 1 30%;padding-left:8px!important;padding-right:8px!important}
+    .pgName,.pgMode{flex:1 1 100%}.pgRow>div:not(.pgMove):not(.pgName):not(.pgMode){flex:1 1 40%}.pgRow input[type=date]{width:100%}
+    .pgSpread>div{flex:1 1 40%}.pgSpread input{width:100%}.pgSpread button{width:100%}
 }
 @media print{
-    @page{size:letter landscape;margin:.35in}
+    @page{size:letter landscape;margin:.4in}
     header,.bottom-nav,.backButton,.noPrint,.flash{display:none!important}
-    body{background:white!important}
-    main{max-width:none!important;padding:0!important;margin:0!important}
-    .card{box-shadow:none!important;border:0!important}
-    .pgSheet{max-width:none!important;box-shadow:none!important;border:2px solid #1e3a8a!important}
-    .pgMain{grid-template-columns:minmax(0,1fr) 270px!important}
-    .pgPanelGrid{grid-template-columns:200px minmax(0,1fr)!important}
-    .pgFocusStrip{grid-template-columns:140px repeat(3,minmax(0,1fr))!important}
-    .pgPanelGrid{grid-template-columns:200px minmax(0,1fr)!important}
+    body{background:#fff!important}main{max-width:none!important;padding:0!important;margin:0!important}
 }
 </style>
 <script>
 (function(){
-    var toggle=document.getElementById("pgEditToggle");
-    var phases=document.getElementById("pgPhases");
-    if(!toggle||!phases)return;
-    toggle.addEventListener("click",function(){
-        var editing=phases.classList.toggle("pgEditing");
-        toggle.textContent=editing?"Done Editing":"✎ Edit Phases";
-        toggle.classList.toggle("btn-secondary",!editing);
+    const panels = ["pgSetup", "pgShare"].map(id => document.getElementById(id)).filter(Boolean);
+    document.querySelectorAll("[data-pg-open]").forEach(button => button.addEventListener("click", () => {
+        const target = document.getElementById(button.dataset.pgOpen);
+        panels.forEach(p => { p.hidden = p === target ? !p.hidden : true; });
+    }));
+    const rows = document.getElementById("pgRows");
+    if (rows) {
+        rows.addEventListener("click", e => {
+            const move = e.target.closest("[data-move]");
+            if (!move) return;
+            const row = move.closest(".pgRow");
+            if (move.dataset.move === "-1" && row.previousElementSibling) rows.insertBefore(row, row.previousElementSibling);
+            if (move.dataset.move === "1" && row.nextElementSibling) rows.insertBefore(row.nextElementSibling, row);
+        });
+        rows.addEventListener("change", e => {
+            const row = e.target.closest(".pgRow");
+            if (e.target.matches("[data-mode]")) row.querySelector(".pgPct").hidden = e.target.value !== "manual";
+            if (e.target.matches("[data-show]")) row.classList.toggle("pgRowOff", !e.target.checked);
+        });
+        document.getElementById("pgForm").addEventListener("submit", e => {
+            const gone = [...rows.querySelectorAll("[data-remove]:checked")].map(b => b.closest(".pgRow").querySelector(".pgName input").value);
+            if (gone.length && !confirm("Remove " + gone.join(", ") + " from the progress? Its tasks and materials are kept.")) e.preventDefault();
+        });
+        document.getElementById("pgSpreadBtn").addEventListener("click", () => {
+            const start = document.getElementById("pgSpreadStart").value, end = document.getElementById("pgSpreadEnd").value;
+            if (!start || !end || end < start) { alert("Choose the day the project starts and the day it finishes."); return; }
+            const list = [...rows.querySelectorAll(".pgRow")].filter(r => r.querySelector("[data-show]").checked && !r.querySelector("[data-remove]").checked);
+            const day = 86400000, first = Date.parse(start + "T00:00:00Z"), total = (Date.parse(end + "T00:00:00Z") - first) / day + 1;
+            const iso = n => new Date(first + n * day).toISOString().slice(0, 10);
+            list.forEach((row, i) => {
+                const from = Math.min(total - 1, Math.floor(total * i / list.length));
+                const to = Math.max(from, Math.floor(total * (i + 1) / list.length) - 1);
+                row.querySelector("[data-start]").value = iso(from);
+                row.querySelector("[data-end]").value = iso(to);
+            });
+        });
+    }
+    const copy = document.getElementById("pgCopy");
+    if (copy) copy.addEventListener("click", async () => {
+        const box = document.getElementById("pgLink");
+        try { await navigator.clipboard.writeText(box.value); } catch (e) { box.select(); document.execCommand("copy"); }
+        copy.textContent = "Copied";
+        setTimeout(() => { copy.textContent = "Copy Link"; }, 1800);
     });
 })();
 </script>

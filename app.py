@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-03 V7"
+APP_BUILD = "2026-12-03 V8"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -1308,6 +1308,19 @@ def init_db():
         # it has its own field now, so the old copy of it in the text would only go stale
         "UPDATE inventory_items SET location_detail = trim(both '; ' from regexp_replace(location_detail, '(^|; )Phase: [^;]*', '')) WHERE phase IS NOT NULL AND dtools_cloud_source_id = 'dtools_cloud' AND strpos(location_detail, 'Phase: ') > 0",
         "CREATE TABLE IF NOT EXISTS material_phases (id SERIAL PRIMARY KEY, name TEXT NOT NULL, created_by INTEGER, created_at TEXT)",
+        "ALTER TABLE project_phases ADD COLUMN IF NOT EXISTS start_date TEXT",
+        "ALTER TABLE project_phases ADD COLUMN IF NOT EXISTS end_date TEXT",
+        "ALTER TABLE project_phases ADD COLUMN IF NOT EXISTS color TEXT",
+        # the material phases that count in this bar, one per line
+        "ALTER TABLE project_phases ADD COLUMN IF NOT EXISTS material_phase TEXT",
+        "ALTER TABLE project_phases ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE projects ADD COLUMN IF NOT EXISTS progress_token TEXT",
+        "ALTER TABLE projects ADD COLUMN IF NOT EXISTS progress_note TEXT",
+        "ALTER TABLE projects ADD COLUMN IF NOT EXISTS progress_show_dates BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE projects ADD COLUMN IF NOT EXISTS progress_show_late BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE projects ADD COLUMN IF NOT EXISTS progress_show_updates BOOLEAN NOT NULL DEFAULT TRUE",
+        "CREATE UNIQUE INDEX IF NOT EXISTS projects_progress_token_idx ON projects(progress_token) WHERE progress_token IS NOT NULL",
+        "CREATE TABLE IF NOT EXISTS progress_templates (id SERIAL PRIMARY KEY, name TEXT NOT NULL, phases TEXT NOT NULL, created_at TEXT)",
         "CREATE TABLE IF NOT EXISTS part_catalog (id SERIAL PRIMARY KEY, item_name TEXT NOT NULL, item_model TEXT, part_number TEXT, brand TEXT, category TEXT, description TEXT, unit_price DOUBLE PRECISION, unit_cost DOUBLE PRECISION, taxable BOOLEAN, item_type TEXT NOT NULL DEFAULT 'part', is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TEXT NOT NULL, updated_at TEXT)",
         "ALTER TABLE part_catalog ADD COLUMN IF NOT EXISTS part_number TEXT",
         "ALTER TABLE part_catalog ADD COLUMN IF NOT EXISTS unit_cost DOUBLE PRECISION",
@@ -4323,6 +4336,13 @@ def material_phase_options(project_id=None, conn=None):
                 "SELECT DISTINCT phase FROM inventory_items WHERE project_id = %s AND COALESCE(phase, '') <> '' ORDER BY phase",
                 (project_id,)
             ).fetchall()]
+            # a bar that already stands for one of these (Device Trim-Out for Trim)
+            # is left out, so nobody has to choose between two names for one thing
+            known = [n.lower() for n in options + names if n]
+            names += [r["name"] for r in conn.execute(
+                "SELECT name FROM project_phases WHERE project_id = %s AND hidden IS NOT TRUE ORDER BY position, id",
+                (project_id,)
+            ).fetchall() if not any(re.search(r"\b" + re.escape(k), (r["name"] or "").lower()) for k in known)]
         seen = {p.lower() for p in options}
         for name in names:
             name = (name or "").strip()
@@ -6909,6 +6929,7 @@ def utility_processor():
         inventory_location_label=inventory_location_label,
         inventory_fixed_location=inventory_fixed_location,
         material_phase_options=material_phase_options,
+        trade_templates=PHASE_TEMPLATES,
         format_install_minutes=format_install_minutes,
         po_status_label=po_status_label,
         supplier_task_status_options=SUPPLIER_TASK_STATUS_LABELS,
@@ -9273,8 +9294,8 @@ def new_project():
         )
         project_id = cur.fetchone()["id"]
         template_key = request.form.get("trade_template", "")
-        if template_key in PHASE_TEMPLATES:
-            seed_project_template(conn, project_id, template_key)
+        if template_key:
+            seed_project_template(conn, project_id, all_phase_templates(conn).get(template_key))
         conn.commit()
         conn.close()
         return redirect(url_for("project", project_id=project_id))
@@ -9282,8 +9303,9 @@ def new_project():
     default_trade = company_trades()[0]
     conn = db()
     customer_options, job_options = customer_and_job_options(conn)
+    phase_templates = all_phase_templates(conn)
     conn.close()
-    return render_template("new_project.html", phase_templates=PHASE_TEMPLATES, default_trade=default_trade,
+    return render_template("new_project.html", phase_templates=phase_templates, default_trade=default_trade,
                            customer_options=customer_options, job_options=job_options)
 
 
@@ -16276,17 +16298,18 @@ def project_gallery(project_id):
 
 
 # ---------------------------------------------------------------- project progress + trade templates
+# One starting list of phases per trade. A company can also save its own.
 PHASE_TEMPLATES = {
     "low_voltage": {
         "label": "Low Voltage / AV",
-        "phases": ["Design & Engineering", "Material Procurement", "Pre-Wire / Rough-In", "Rack & Equipment Install",
-                   "Device Trim-Out", "Programming & Integration", "Testing & Commissioning", "Client Training & Handover"],
+        "phases": ["Design & Engineering", "Material Ordering", "Rough-In", "Trim", "Finish",
+                   "Programming", "Testing", "Training & Handover"],
         "scope": ["Network Infrastructure", "Wi-Fi Access Points", "Surveillance Cameras", "Audio / Video",
                   "Lighting Control", "Access Control", "Intercom / Door Station", "Equipment Rack"],
     },
     "electrical": {
         "label": "Electrical",
-        "phases": ["Design & Permits", "Material Procurement", "Temporary Power", "Underground & Slab Rough",
+        "phases": ["Design & Permits", "Material Ordering", "Temporary Power", "Underground & Slab Rough",
                    "Wall Rough-In", "Service & Panel", "Devices & Trim", "Testing & Inspection"],
         "scope": ["Service Entrance", "Panels & Breakers", "Branch Circuits", "Lighting",
                   "Receptacles & Devices", "Grounding & Bonding", "Low-Voltage Coordination", "Final Inspection"],
@@ -16298,7 +16321,36 @@ PHASE_TEMPLATES = {
         "scope": ["Permits & Approvals", "Structural", "Roofing", "MEP Systems",
                   "Finishes", "Fixtures", "Site Work", "Final Inspection"],
     },
+    "security": {"label": "Security & Alarm", "scope": [],
+                 "phases": ["Site Survey", "Material Ordering", "Wiring", "Device Install", "Programming", "Testing", "Training & Handover"]},
+    "hvac": {"label": "HVAC", "scope": [],
+             "phases": ["Design & Permits", "Material Ordering", "Ductwork & Piping", "Equipment Install", "Controls", "Start-Up & Balancing", "Final Inspection"]},
+    "plumbing": {"label": "Plumbing", "scope": [],
+                 "phases": ["Permits", "Material Ordering", "Underground", "Rough-In", "Top-Out", "Fixtures & Trim", "Final Inspection"]},
+    "roofing": {"label": "Roofing", "scope": [],
+                "phases": ["Inspection & Permits", "Material Ordering", "Tear-Off", "Deck Repair", "Underlayment", "Roof Install", "Clean-Up & Inspection"]},
+    "painting": {"label": "Painting", "scope": [],
+                 "phases": ["Color Selection", "Material Ordering", "Prep & Protection", "Priming", "Painting", "Touch-Ups & Walkthrough"]},
+    "flooring": {"label": "Flooring & Tile", "scope": [],
+                 "phases": ["Measure & Select", "Material Ordering", "Demo", "Subfloor Prep", "Installation", "Grout & Trim", "Walkthrough"]},
+    "remodel": {"label": "Kitchen & Bath Remodel", "scope": [],
+                "phases": ["Design & Permits", "Material Ordering", "Demolition", "Rough-In", "Drywall", "Cabinets & Counters", "Finishes", "Punch List"]},
+    "solar": {"label": "Solar", "scope": [],
+              "phases": ["Site Survey & Design", "Permits & Utility", "Material Ordering", "Racking", "Panel Install", "Electrical", "Inspection & Power On"]},
+    "landscaping": {"label": "Landscaping & Pool", "scope": [],
+                    "phases": ["Design & Permits", "Material Ordering", "Excavation", "Hardscape", "Irrigation & Lighting", "Planting", "Walkthrough"]},
 }
+
+PHASE_COLORS = ["#2563eb", "#0d9488", "#7c3aed", "#c2410c", "#be185d", "#0369a1", "#4d7c0f", "#a16207"]
+PHASE_MODES = {
+    "auto": "Automatic (tasks + materials)",
+    "tasks": "Tasks finished",
+    "installed": "Materials installed",
+    "received": "Materials received",
+    "manual": "I type the %",
+}
+MATERIAL_NOT_IN = ("needs_purchase", "ordered", "purchased_waiting_arrival", "backordered", "unavailable")
+MATERIAL_DONE = ("used", "delivered_to_customer")
 
 
 def task_phase_id_or_none(conn, project_id, raw_value):
@@ -16322,18 +16374,35 @@ def company_trades():
     return keys or ["low_voltage"]
 
 
-def seed_project_template(conn, project_id, template_key):
-    template = PHASE_TEMPLATES.get(template_key)
+def all_phase_templates(conn):
+    """The phase lists this company saved for itself, then one per trade."""
+    templates = {}
+    try:
+        for row in conn.execute("SELECT id, name, phases FROM progress_templates ORDER BY lower(name)").fetchall():
+            templates[f"own{row['id']}"] = {"label": row["name"], "phases": json.loads(row["phases"] or "[]"), "scope": []}
+    except Exception as e:
+        conn.rollback()
+        print("Saved phase lists skipped:", e)
+    templates.update(PHASE_TEMPLATES)
+    return templates
+
+
+def seed_project_template(conn, project_id, template):
+    """Add a trade's phases. A phase already on the project is not added twice."""
     if not template:
         return
     now = utc_now_iso()
-    existing = conn.execute("SELECT COUNT(*) AS n FROM project_phases WHERE project_id = %s", (project_id,)).fetchone()
-    if int(existing["n"] or 0) == 0:
-        for i, name in enumerate(template["phases"]):
-            conn.execute(
-                "INSERT INTO project_phases (project_id, name, position, mode, manual_pct, created_at) VALUES (%s, %s, %s, 'auto', 0, %s)",
-                (project_id, name, i, now)
-            )
+    rows = conn.execute("SELECT name, position FROM project_phases WHERE project_id = %s", (project_id,)).fetchall()
+    have = {(r["name"] or "").strip().lower() for r in rows}
+    position = max([r["position"] for r in rows], default=-1) + 1
+    for name in template["phases"]:
+        if name.strip().lower() in have:
+            continue
+        conn.execute(
+            "INSERT INTO project_phases (project_id, name, position, mode, manual_pct, created_at) VALUES (%s, %s, %s, 'auto', 0, %s)",
+            (project_id, name, position, now)
+        )
+        position += 1
     existing_scope = conn.execute("SELECT COUNT(*) AS n FROM project_scope_items WHERE project_id = %s", (project_id,)).fetchone()
     if int(existing_scope["n"] or 0) == 0:
         for i, label in enumerate(template["scope"]):
@@ -16343,49 +16412,308 @@ def seed_project_template(conn, project_id, template_key):
             )
 
 
+def phase_is_for_receiving(name):
+    """A phase that is about getting the material, not putting it in."""
+    text = (name or "").lower()
+    return any(word in text for word in ("procure", "purchas", "material order", "ordering", "deliver"))
+
+
+def phase_linked_names(phase):
+    return [n.strip() for n in (phase.get("material_phase") or "").split("\n") if n.strip()]
+
+
+def link_material_phases(phases, material_names):
+    """Which bar each material phase belongs to: the one picked by hand, then the
+    same name, then a longer name that contains it (Trim -> Device Trim-Out)."""
+    links = {}
+    for name in material_names:
+        key = name.strip().lower()
+        found = next((p for p in phases if key in [n.lower() for n in phase_linked_names(p)]), None)
+        if not found:
+            found = next((p for p in phases if (p["name"] or "").strip().lower() == key), None)
+        if not found and len(key) >= 3:
+            found = next((p for p in phases if re.search(r"\b" + re.escape(key), (p["name"] or "").lower())), None)
+        links[key] = found["id"] if found else None
+    return links
+
+
+def project_material_phase_names(conn, project_id):
+    names = {}
+    for row in conn.execute(
+        "SELECT DISTINCT trim(phase) AS phase FROM inventory_items WHERE project_id = %s AND COALESCE(trim(phase), '') <> '' ORDER BY 1",
+        (project_id,)
+    ).fetchall():
+        names.setdefault(row["phase"].lower(), row["phase"])
+    return names
+
+
+def sync_progress_phases(conn, project_id):
+    """Every phase used by the project's materials gets a bar of its own."""
+    names = project_material_phase_names(conn, project_id)
+    if not names:
+        return
+    def missing_now():
+        phases = conn.execute("SELECT * FROM project_phases WHERE project_id = %s ORDER BY position, id", (project_id,)).fetchall()
+        links = link_material_phases(phases, list(names.values()))
+        return phases, [names[key] for key, phase_id in links.items() if not phase_id]
+    if not missing_now()[1]:
+        return
+    # one at a time, so two people opening the page do not add the same bar twice
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (880000000 + int(project_id),))
+    phases, missing = missing_now()
+    order = {"material ordering": 0, "rough-in": 1, "trim": 2, "finish": 3}
+    missing.sort(key=lambda n: (order.get(n.lower(), 9), n.lower()))
+    position = max([p["position"] for p in phases], default=-1) + 1
+    for name in missing:
+        conn.execute(
+            "INSERT INTO project_phases (project_id, name, position, mode, manual_pct, created_at) VALUES (%s, %s, %s, 'auto', 0, %s)",
+            (project_id, name, position, utc_now_iso())
+        )
+        position += 1
+    conn.commit()
+
+
+def progress_date(value):
+    try:
+        return datetime.strptime(str(value or "")[:10], "%Y-%m-%d").date()
+    except Exception:
+        return None
+
+
+def progress_day(value):
+    return f"{value.strftime('%b')} {value.day}" if value else ""
+
+
+def progress_day_year(value):
+    return f"{value.strftime('%b')} {value.day}, {value.year}" if value else ""
+
+
+def progress_stamp_date(value):
+    dt = local_datetime(value) if value else None
+    return dt.date() if dt else progress_date(value)
+
+
+def plural(count, word):
+    return f"{count} {word}" + ("" if count == 1 else "s")
+
+
+def progress_ticks(first, last):
+    """A few dates along the top of the timeline."""
+    span = max(1, (last - first).days)
+    step = next((s for s in (1, 2, 3, 7, 14, 30, 60, 91, 182, 365, 730) if span / s <= 5), 1460)
+    ticks, day = [], first
+    while day <= last:
+        left = 100.0 * (day - first).days / span
+        # leave room for the last label
+        if left <= 90:
+            ticks.append({"left": round(left, 2), "label": day.strftime("%b %Y") if step >= 182 else progress_day(day)})
+        day += timedelta(days=step)
+    return ticks
+
+
+def progress_feed(activity, today):
+    updates = []
+    for row in sorted(activity.values(), key=lambda r: (r["day"], r["phase"]["position"]), reverse=True):
+        if row["phase"].get("hidden"):
+            continue
+        bits = []
+        if row["tasks"]:
+            bits.append(plural(len(row["tasks"]), "task") + " finished")
+        if row["materials"]:
+            bits.append(plural(row["materials"], "material") + " installed")
+        updates.append({"day": "Today" if row["day"] == today else progress_day(row["day"]), "phase": row["phase"]["name"],
+                        "hue": row["phase"].get("hue"), "text": " and ".join(bits), "titles": row["tasks"][:3]})
+    return updates[:8]
+
+
+def progress_chart(phases, today):
+    """Where each dated bar sits on the timeline, in percent."""
+    dated = [p for p in phases if p["starts"] and p["ends"]]
+    if not dated:
+        return None
+    first = min(p["starts"] for p in dated)
+    last = max(p["ends"] for p in dated) + timedelta(days=1)
+    # keep Today on the chart unless the job is long over or far away
+    if today < first and (first - today).days <= 14:
+        first = today
+    if today >= last and (today - last).days <= 30:
+        last = today + timedelta(days=1)
+    span = max(1, (last - first).days)
+    for p in dated:
+        width = max(2.5, 100.0 * ((p["ends"] - p["starts"]).days + 1) / span)
+        left = min(100.0 * (p["starts"] - first).days / span, 97.5)
+        p["left"], p["width"] = round(left, 2), round(min(width, 100 - left), 2)
+    return {"ticks": progress_ticks(first, last),
+            "today": round(100.0 * ((today - first).days + 0.5) / span, 2) if first <= today < last else None}
+
+
+def progress_measure_phase(phase, materials, today):
+    """One bar: how much is done, what that is based on, and its dates."""
+    mode = phase.get("mode") if phase.get("mode") in PHASE_MODES else "auto"
+    receiving = mode == "received" or (mode == "auto" and phase_is_for_receiving(phase["name"]))
+    # getting the material in is about the whole job, not only one phase
+    mats = materials if receiving else phase["mats"]
+    if receiving:
+        mats_done = [m for m in mats if m["status"] not in MATERIAL_NOT_IN]
+    else:
+        mats_done = [m for m in mats if m["status"] in MATERIAL_DONE]
+    use_tasks = mode in ("auto", "tasks")
+    use_mats = mode in ("auto", "installed", "received")
+    total = (phase["tasks_total"] if use_tasks else 0) + (len(mats) if use_mats else 0)
+    done = (phase["tasks_done"] if use_tasks else 0) + (len(mats_done) if use_mats else 0)
+    facts = []
+    if use_tasks and phase["tasks_total"]:
+        facts.append(f"{phase['tasks_total'] - len(phase['open_tasks'])} of {plural(phase['tasks_total'], 'task')} done")
+    if use_mats and mats:
+        facts.append(f"{len(mats_done)} of {plural(len(mats), 'material')} {'received' if receiving else 'installed'}")
+    if mode == "manual":
+        pct = max(0, min(100, int(round(float(phase.get("manual_pct") or 0)))))
+        facts = []
+    elif total:
+        # never shows finished early, or untouched once it has begun
+        pct = 100 if done >= total - 0.0001 else max(1 if done > 0 else 0, min(99, int(100 * done / total)))
+    else:
+        pct = 0
+    phase["pct"], phase["mode"] = pct, mode
+    phase["facts"] = ", ".join(facts) or ("" if mode == "manual" else "Nothing added yet")
+    done_ids = {m["id"] for m in mats_done}
+    phase["open_mats"] = [m for m in mats if m["id"] not in done_ids] if use_mats else []
+    if not use_tasks:
+        phase["open_tasks"] = []
+    phase["mat_verb"] = "to receive" if receiving else "to install"
+    starts, ends = progress_date(phase.get("start_date")), progress_date(phase.get("end_date"))
+    starts = starts or phase["first_task"] or ends
+    ends = ends or phase["last_task"] or starts
+    if starts and ends and ends < starts:
+        ends = starts
+    phase["starts"], phase["ends"] = starts, ends
+    phase["begun"] = pct > 0 or phase["running"]
+    if pct >= 100:
+        phase["state"] = "done"
+    elif ends and ends < today:
+        phase["state"] = "late"
+    elif phase["begun"]:
+        phase["state"] = "progress"
+    else:
+        phase["state"] = "upcoming"
+    phase["dates"] = ""
+    if starts and ends:
+        phase["dates"] = progress_day(starts) + (f" to {progress_day(ends)}" if ends != starts else "")
+
+
 def compute_project_progress(conn, project):
-    """Phase percentages: manual value, or auto from tagged tasks; the Material
-    Procurement style phases fall back to inventory status when untagged."""
+    """Everything the progress page shows, worked out from the tasks and the
+    materials each time it opens, so it is always current."""
     project_id = project["id"]
-    phases = conn.execute(
-        "SELECT * FROM project_phases WHERE project_id = %s ORDER BY position, id",
+    today = local_now().date()
+    all_phases = [dict(p) for p in conn.execute(
+        "SELECT * FROM project_phases WHERE project_id = %s ORDER BY position, id", (project_id,)
+    ).fetchall()]
+    by_id = {p["id"]: p for p in all_phases}
+    tasks = conn.execute(
+        """
+        SELECT id, phase_id, status, title, room_id, assignment_group_id, completed_at,
+               COALESCE(NULLIF(task_start_date, ''), task_date) AS starts,
+               COALESCE(NULLIF(task_end_date, ''), NULLIF(task_start_date, ''), task_date) AS ends
+        FROM tasks WHERE project_id = %s AND phase_id IS NOT NULL
+        """,
         (project_id,)
     ).fetchall()
-    task_counts = {row["phase_id"]: row for row in conn.execute(
-        """
-        SELECT phase_id, COUNT(*) AS total,
-               COUNT(*) FILTER (WHERE status = 'completed') AS done
-        FROM tasks WHERE project_id = %s AND phase_id IS NOT NULL GROUP BY phase_id
-        """,
+    materials = conn.execute(
+        "SELECT id, item_name, quantity, status, trim(COALESCE(phase, '')) AS phase, used_at FROM inventory_items WHERE project_id = %s",
         (project_id,)
-    ).fetchall()}
-    material_row = conn.execute(
-        """
-        SELECT COUNT(*) AS total,
-               COUNT(*) FILTER (WHERE status NOT IN ('needs_purchase', 'ordered', 'purchased_waiting_arrival', 'backordered', 'unavailable')) AS ready
-        FROM inventory_items WHERE project_id = %s
-        """,
-        (project_id,)
-    ).fetchone()
-    for phase in phases:
-        counts = task_counts.get(phase["id"])
-        if phase.get("mode") == "manual":
-            pct = float(phase.get("manual_pct") or 0)
-            source = "manual"
-        elif counts and counts["total"]:
-            pct = 100.0 * counts["done"] / counts["total"]
-            source = f'{counts["done"]} of {counts["total"]} tasks done'
-        elif ("procurement" in phase["name"].lower() or "material" in phase["name"].lower()) and material_row and material_row["total"]:
-            pct = 100.0 * material_row["ready"] / material_row["total"]
-            source = f'{material_row["ready"]} of {material_row["total"]} materials in'
+    ).fetchall()
+    names = {}
+    for item in materials:
+        if item["phase"]:
+            names.setdefault(item["phase"].lower(), item["phase"])
+    links = link_material_phases(all_phases, list(names.values()))
+    visible = [p for p in all_phases if not p.get("hidden")]
+    for index, phase in enumerate(visible):
+        color = phase.get("color") or ""
+        phase["hue"] = color if re.fullmatch(r"#[0-9a-fA-F]{6}", color) else PHASE_COLORS[index % len(PHASE_COLORS)]
+    for phase in all_phases:
+        phase.update(tasks_total=0, tasks_done=0.0, open_tasks=[], mats=[], first_task=None, last_task=None, running=False,
+                     linked=[names[k] for k, pid in links.items() if pid == phase["id"]])
+    activity = {}
+
+    def activity_row(day, phase):
+        return activity.setdefault((day, phase["id"]), {"day": day, "phase": phase, "tasks": [], "materials": 0})
+
+    # the same job sent to several people is one task here
+    groups = {}
+    for task in tasks:
+        key = (task["phase_id"], task["assignment_group_id"] or f"t{task['id']}", task["title"], task["room_id"])
+        groups.setdefault(key, []).append(task)
+    for (phase_id, _, title, _), copies in groups.items():
+        phase = by_id.get(phase_id)
+        if not phase:
+            continue
+        done = [c for c in copies if task_is_completed(c)]
+        phase["tasks_total"] += 1
+        phase["tasks_done"] += len(done) / len(copies)
+        if len(done) == len(copies):
+            day = max((d for d in (progress_stamp_date(c["completed_at"]) for c in done) if d), default=None)
+            if day:
+                activity_row(day, phase)["tasks"].append(title or "Task")
         else:
-            pct = 0.0
-            source = "no tasks tagged yet"
-        phase["pct"] = max(0, min(100, round(pct)))
-        phase["source"] = source
-        phase["task_total"] = counts["total"] if counts else 0
-    overall = round(sum(p["pct"] for p in phases) / len(phases)) if phases else 0
-    return phases, overall
+            phase["open_tasks"].append(title or "Task")
+            if done or any(normalize_task_status(c["status"]) == "in_progress" for c in copies):
+                phase["running"] = True
+        for c in copies:
+            starts, ends = progress_date(c["starts"]), progress_date(c["ends"])
+            if starts:
+                phase["first_task"] = min(starts, phase["first_task"] or starts)
+            if ends:
+                phase["last_task"] = max(ends, phase["last_task"] or ends)
+
+    for item in materials:
+        phase = by_id.get(links.get(item["phase"].lower())) if item["phase"] else None
+        if not phase:
+            continue
+        phase["mats"].append(item)
+        day = progress_stamp_date(item["used_at"]) if item["status"] in MATERIAL_DONE else None
+        if day:
+            activity_row(day, phase)["materials"] += 1
+
+    for phase in visible:
+        progress_measure_phase(phase, materials, today)
+    chart = progress_chart(visible, today)
+    all_done = bool(visible) and all(p["state"] == "done" for p in visible)
+    overall = round(sum(p["pct"] for p in visible) / len(visible)) if visible else 0
+    if overall >= 100 and not all_done:
+        overall = 99
+    return {
+        "phases": visible,
+        "hidden": [p for p in all_phases if p.get("hidden")],
+        "overall": overall,
+        "chart": chart,
+        "done_count": sum(1 for p in visible if p["state"] == "done"),
+        "now": [p for p in visible if p["state"] != "done" and p["begun"]],
+        "next": next((p for p in visible if p["state"] != "done" and not p["begun"]), None),
+        "finish": progress_day_year(max((p["ends"] for p in visible if p["ends"]), default=None)),
+        "all_done": all_done,
+        "updates": progress_feed(activity, today),
+        "links": [{"name": names[k], "phase_id": pid, "count": sum(1 for m in materials if m["phase"].lower() == k)}
+                  for k, pid in sorted(links.items())],
+        "no_phase_count": sum(1 for m in materials if not m["phase"]),
+        "material_total": len(materials),
+        "updated": f"{progress_day_year(today)} at {local_now().strftime('%I:%M %p').lstrip('0')}",
+    }
+
+
+def load_progress(conn, project):
+    try:
+        sync_progress_phases(conn, project["id"])
+    except Exception as e:
+        conn.rollback()
+        print("Progress phases sync failed:", e)
+    return compute_project_progress(conn, project)
+
+
+def progress_public_url(project):
+    token = (project.get("progress_token") or "").strip()
+    return external_url("public_progress", token=token) if token else ""
 
 
 @app.route("/project/<int:project_id>/progress")
@@ -16405,114 +16733,206 @@ def project_progress(project_id):
         conn.close()
         flash("You do not have permission to view the project progress page.")
         return redirect(url_for("mobile_project" if is_mobile_request() else "project", project_id=project_id))
-    phases, overall = compute_project_progress(conn, project)
+    progress = load_progress(conn, project)
+    templates = all_phase_templates(conn) if is_main_admin() else {}
+    team = session.get("role") != "customer"
     scope_items = conn.execute(
         "SELECT * FROM project_scope_items WHERE project_id = %s ORDER BY position, id",
         (project_id,)
-    ).fetchall()
-    focus_task = conn.execute(
-        "SELECT title FROM tasks WHERE project_id = %s AND status = 'in_progress' ORDER BY id DESC LIMIT 1",
-        (project_id,)
-    ).fetchone()
-    upcoming_task = conn.execute(
-        """
-        SELECT title, task_start_date FROM tasks
-        WHERE project_id = %s AND status NOT IN ('completed')
-          AND COALESCE(task_start_date, task_date) >= %s
-        ORDER BY COALESCE(task_start_date, task_date), COALESCE(task_start_time, '23:59') LIMIT 1
-        """,
-        (project_id, local_now().date().isoformat())
-    ).fetchone()
-    open_bits = []
-    waiting_row = conn.execute(
-        "SELECT COUNT(*) AS n FROM tasks WHERE project_id = %s AND status IN ('waiting_material', 'waiting_rfi')",
-        (project_id,)
-    ).fetchone()
-    if waiting_row and waiting_row["n"]:
-        open_bits.append(f'{waiting_row["n"]} task(s) waiting on material or RFI')
-    try:
-        po_row = conn.execute(
-            "SELECT COUNT(*) AS n FROM purchase_orders WHERE project_id = %s AND status IN ('draft', 'ordered', 'purchased')",
-            (project_id,)
-        ).fetchone()
-        if po_row and po_row["n"]:
-            open_bits.append(f'{po_row["n"]} open purchase order(s)')
-    except Exception:
-        conn.rollback()
+    ).fetchall() if team else []
     conn.close()
-    auto_focus = focus_task["title"] if focus_task else "No task in progress right now"
-    auto_upcoming = (f'{upcoming_task["title"]} ({format_date(upcoming_task["task_start_date"])})'
-                     if upcoming_task else "Nothing scheduled ahead")
-    auto_open = "; ".join(open_bits) if open_bits else "No open items"
     return render_template(
         "project_progress.html",
         project=project,
-        phases=phases,
-        overall=overall,
+        progress=progress,
+        team=team,
+        show_dates=team or project.get("progress_show_dates") is not False,
+        show_late=team or bool(project.get("progress_show_late")),
+        show_updates=team or project.get("progress_show_updates") is not False,
         scope_items=scope_items,
-        focus_text=(project.get("progress_focus") or "").strip() or auto_focus,
-        upcoming_text=(project.get("progress_upcoming") or "").strip() or auto_upcoming,
-        open_text=(project.get("progress_open") or "").strip() or auto_open,
-        phase_templates=PHASE_TEMPLATES,
-        manager_name=get_app_setting("company_contact_name", "") or session.get("name") or "",
-        today_label=format_date(local_now().date().isoformat()),
+        phase_templates=templates,
+        phase_modes=PHASE_MODES,
+        public_url=progress_public_url(project) if is_main_admin() else "",
     )
+
+
+@app.route("/p/<token>")
+def public_progress(token):
+    """The customer's own page: no sign-in, nothing to change on it."""
+    conn = db()
+    project = None
+    if len(token) >= 20:
+        project = conn.execute("SELECT * FROM projects WHERE progress_token = %s", (token,)).fetchone()
+    progress = load_progress(conn, project) if project else None
+    conn.close()
+    response = app.make_response(render_template(
+        "public_progress.html",
+        project=project,
+        progress=progress,
+        team=False,
+        show_dates=bool(project) and project.get("progress_show_dates") is not False,
+        show_late=bool(project and project.get("progress_show_late")),
+        show_updates=bool(project) and project.get("progress_show_updates") is not False,
+        company=account_info(),
+        logo_src=invoice_logo_data_uri() if project else "",
+    ))
+    if not project:
+        response.status_code = 404
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 @app.route("/project/<int:project_id>/progress/apply-template", methods=["POST"])
 @admin_required
 def apply_progress_template(project_id):
-    key = request.form.get("template_key", "")
     conn = db()
-    if key in PHASE_TEMPLATES:
-        seed_project_template(conn, project_id, key)
+    template = all_phase_templates(conn).get(request.form.get("template_key", ""))
+    if template:
+        seed_project_template(conn, project_id, template)
         conn.commit()
-        flash(f'{PHASE_TEMPLATES[key]["label"]} template applied.')
+        flash(f'{template["label"]} phases added.')
     conn.close()
     return redirect(url_for("project_progress", project_id=project_id))
 
 
-@app.route("/project/<int:project_id>/progress/phase/add", methods=["POST"])
+@app.route("/project/<int:project_id>/progress/save-template", methods=["POST"])
 @admin_required
-def add_project_phase(project_id):
-    name = request.form.get("name", "").strip()[:80]
-    if name:
-        conn = db()
-        pos = conn.execute("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM project_phases WHERE project_id = %s", (project_id,)).fetchone()["p"]
+def save_progress_template(project_id):
+    """Keep this project's phases as a starting list for other projects."""
+    name = " ".join((request.form.get("template_name") or "").split())[:60]
+    conn = db()
+    names = [r["name"] for r in conn.execute(
+        "SELECT name FROM project_phases WHERE project_id = %s AND hidden IS NOT TRUE ORDER BY position, id", (project_id,)
+    ).fetchall()]
+    if name and names:
+        conn.execute("DELETE FROM progress_templates WHERE lower(name) = lower(%s)", (name,))
         conn.execute(
-            "INSERT INTO project_phases (project_id, name, position, mode, manual_pct, created_at) VALUES (%s, %s, %s, 'auto', 0, %s)",
-            (project_id, name, pos, utc_now_iso())
+            "INSERT INTO progress_templates (name, phases, created_at) VALUES (%s, %s, %s)",
+            (name, json.dumps(names), utc_now_iso())
         )
         conn.commit()
-        conn.close()
-        flash(f'Phase "{name}" added.')
+        flash(f'"{name}" saved. You can pick it on any project.')
+    else:
+        flash("Type a name for the phase list first.")
+    conn.close()
     return redirect(url_for("project_progress", project_id=project_id))
 
 
-@app.route("/project/<int:project_id>/progress/phase/<int:phase_id>/update", methods=["POST"])
+@app.route("/project/<int:project_id>/progress/phases", methods=["POST"])
 @admin_required
-def update_project_phase(project_id, phase_id):
-    action = request.form.get("action", "save")
+def save_progress_phases(project_id):
+    """Save the whole phase set-up: names, order, dates, colors, what counts."""
     conn = db()
-    if action == "delete":
-        conn.execute("DELETE FROM project_phases WHERE id = %s AND project_id = %s", (phase_id, project_id))
-        flash("Phase removed.")
+    try:
+        current = {p["id"]: p for p in conn.execute("SELECT * FROM project_phases WHERE project_id = %s", (project_id,)).fetchall()}
+        names = project_material_phase_names(conn, project_id)
+        links = link_material_phases(sorted(current.values(), key=lambda p: (p["position"], p["id"])), list(names.values()))
+        for link_name, target in zip(request.form.getlist("link_name"), request.form.getlist("link_phase")):
+            key = link_name.strip().lower()
+            if key in links and optional_int(target) in current:
+                links[key] = optional_int(target)
+        order = [i for i in (optional_int(v) for v in request.form.getlist("phase_id")) if i in current]
+        swapped = []
+        for position, phase_id in enumerate(order):
+            phase = current[phase_id]
+            linked = [names[k] for k, pid in links.items() if pid == phase_id]
+            if request.form.get(f"remove_{phase_id}"):
+                if linked:
+                    # its materials would only bring it back, so it is put away instead
+                    conn.execute("UPDATE project_phases SET hidden = TRUE, material_phase = %s WHERE id = %s", ("\n".join(linked), phase_id))
+                else:
+                    conn.execute("DELETE FROM project_phases WHERE id = %s", (phase_id,))
+                continue
+            name = " ".join((request.form.get(f"name_{phase_id}") or "").split())[:80] or phase["name"]
+            start, end = progress_date(request.form.get(f"start_{phase_id}")), progress_date(request.form.get(f"end_{phase_id}"))
+            if start and end and end < start:
+                swapped.append(name)
+                start, end = end, start
+            mode = request.form.get(f"mode_{phase_id}", "auto")
+            if mode not in PHASE_MODES:
+                mode = "auto"
+            try:
+                pct = max(0.0, min(100.0, float(request.form.get(f"pct_{phase_id}") or 0)))
+            except ValueError:
+                pct = 0.0
+            color = request.form.get(f"color_{phase_id}") or ""
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                color = ""
+            conn.execute(
+                """
+                UPDATE project_phases
+                SET name = %s, position = %s, start_date = %s, end_date = %s, mode = %s, manual_pct = %s, color = %s,
+                    hidden = %s, material_phase = %s
+                WHERE id = %s
+                """,
+                (name, position, start.isoformat() if start else None, end.isoformat() if end else None, mode, pct, color,
+                 not request.form.get(f"show_{phase_id}"), "\n".join(linked), phase_id)
+            )
+        position = len(order)
+        for new_name in request.form.get("new_phases", "").splitlines():
+            new_name = " ".join(new_name.split())[:80]
+            if new_name:
+                conn.execute(
+                    "INSERT INTO project_phases (project_id, name, position, mode, manual_pct, created_at) VALUES (%s, %s, %s, 'auto', 0, %s)",
+                    (project_id, new_name, position, utc_now_iso())
+                )
+                position += 1
+        conn.commit()
+        flash("Progress saved.")
+        if swapped:
+            flash("The start and finish dates were the wrong way around, so they were switched: " + ", ".join(swapped) + ".")
+    except Exception as e:
+        conn.rollback()
+        print("Saving progress phases failed:", e)
+        flash("The progress could not be saved.")
+    finally:
+        conn.close()
+    return redirect(url_for("project_progress", project_id=project_id))
+
+
+@app.route("/project/<int:project_id>/progress/share", methods=["POST"])
+@admin_required
+def share_progress(project_id):
+    """The customer's link: make it, replace it, turn it off, or email it."""
+    action = request.form.get("action", "save")
+    back = redirect(url_for("project_progress", project_id=project_id))
+    conn = db()
+    project = conn.execute("SELECT * FROM projects WHERE id = %s", (project_id,)).fetchone()
+    if not project:
+        conn.close()
+        flash("Project not found.")
+        return redirect(url_for("index"))
+    if action == "email":
+        conn.close()
+        link = progress_public_url(project)
+        addresses = split_email_list(request.form.get("email"))
+        if not link or not addresses:
+            flash("Turn on the link and type an email address first.")
+            return back
+        company = account_info().get("company_name") or "ProjectONus"
+        body = (f"Hello,\n\nYou can follow the progress of {project['name']} here at any time:\n\n{link}\n\n"
+                f"The page updates by itself as the work gets done. No sign-in is needed.\n\n{company}")
+        sent = send_email(addresses[0], f"{project['name']} - project progress", body, cc=addresses[1:])
+        flash(f"Progress link emailed to {', '.join(addresses)}." if sent else "The email could not be sent.")
+        return back
+    if action in ("on", "new"):
+        conn.execute("UPDATE projects SET progress_token = %s WHERE id = %s", (secrets.token_urlsafe(24), project_id))
+        flash("Customer link is on." if action == "on" else "New customer link made. The old one no longer works.")
+    elif action == "off":
+        conn.execute("UPDATE projects SET progress_token = NULL WHERE id = %s", (project_id,))
+        flash("Customer link is off. The old link no longer works.")
     else:
-        mode = request.form.get("mode", "auto")
-        if mode not in ("auto", "manual"):
-            mode = "auto"
-        try:
-            manual_pct = max(0.0, min(100.0, float(request.form.get("manual_pct") or 0)))
-        except Exception:
-            manual_pct = 0.0
         conn.execute(
-            "UPDATE project_phases SET mode = %s, manual_pct = %s WHERE id = %s AND project_id = %s",
-            (mode, manual_pct, phase_id, project_id)
+            "UPDATE projects SET progress_note = %s, progress_show_dates = %s, progress_show_late = %s, progress_show_updates = %s WHERE id = %s",
+            ((request.form.get("progress_note") or "").strip()[:600], bool(request.form.get("show_dates")),
+             bool(request.form.get("show_late")), bool(request.form.get("show_updates")), project_id)
         )
-        flash("Phase updated.")
+        flash("Customer page saved.")
     conn.commit()
     conn.close()
-    return redirect(url_for("project_progress", project_id=project_id))
+    return back
 
 
 @app.route("/project/<int:project_id>/progress/scope/add", methods=["POST"])
@@ -16544,21 +16964,6 @@ def update_scope_item(project_id, item_id):
         )
     conn.commit()
     conn.close()
-    return redirect(url_for("project_progress", project_id=project_id))
-
-
-@app.route("/project/<int:project_id>/progress/focus", methods=["POST"])
-@admin_required
-def save_progress_focus(project_id):
-    conn = db()
-    conn.execute(
-        "UPDATE projects SET progress_focus = %s, progress_upcoming = %s, progress_open = %s WHERE id = %s",
-        (request.form.get("progress_focus", "").strip(), request.form.get("progress_upcoming", "").strip(),
-         request.form.get("progress_open", "").strip(), project_id)
-    )
-    conn.commit()
-    conn.close()
-    flash("Progress summary saved. Leave a box blank to go back to automatic text.")
     return redirect(url_for("project_progress", project_id=project_id))
 
 
@@ -19927,7 +20332,7 @@ def create_global_task():
     catalog = part_catalog_options(conn)
     phases_by_project = {}
     try:
-        for row in conn.execute("SELECT id, name, project_id FROM project_phases ORDER BY project_id, position, id").fetchall():
+        for row in conn.execute("SELECT id, name, project_id FROM project_phases WHERE hidden IS NOT TRUE ORDER BY project_id, position, id").fetchall():
             phases_by_project.setdefault(str(row["project_id"]), []).append({"id": row["id"], "name": row["name"]})
     except Exception:
         conn.rollback()
@@ -24216,6 +24621,10 @@ def backup():
         ("project_files", "id"),
         ("app_settings", "key"),
         ("push_subscriptions", "id"),
+        ("project_phases", "id"),
+        ("project_scope_items", "id"),
+        ("material_phases", "id"),
+        ("progress_templates", "id"),
     ]
     for table, order_by in backup_tables:
         try:

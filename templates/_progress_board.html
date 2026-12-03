@@ -1,0 +1,191 @@
+{# The progress of a project, the same for us and for the customer. The caller
+   says who is looking: team, show_dates, show_late, show_updates. #}
+<div class="pb" id="progressBoard">
+    <section class="pbTop">
+        <div class="pbOverall">
+            <div class="pbOverallLine">
+                <span class="pbBig">{{ progress.overall }}%</span>
+                <span class="pbBigWord">{{ 'Project complete' if progress.all_done else 'complete' }}</span>
+            </div>
+            <div class="pbOverallBar" role="img" aria-label="{{ progress.overall }} percent complete"><i style="width:{{ progress.overall }}%"></i></div>
+        </div>
+        <div class="pbTiles">
+            <div class="pbTile"><span>Phases done</span><strong>{{ progress.done_count }} of {{ progress.phases|length }}</strong></div>
+            <div class="pbTile"><span>Working on now</span><strong>{% if progress.all_done %}All finished{% elif progress.now %}{{ progress.now|map(attribute='name')|join(', ') }}{% else %}Not started yet{% endif %}</strong></div>
+            <div class="pbTile"><span>Next</span><strong>{% if progress.next %}{{ progress.next.name }}{% if show_dates and progress.next.starts %} <em>{{ progress.next.dates.split(' to ')[0] }}</em>{% endif %}{% else %}-{% endif %}</strong></div>
+            {% if show_dates %}<div class="pbTile"><span>Planned finish</span><strong>{{ progress.finish or 'Not set' }}</strong></div>{% endif %}
+        </div>
+    </section>
+
+    {% if project.progress_note %}
+    <section class="pbNote">{{ project.progress_note }}</section>
+    {% endif %}
+
+    <section class="pbChart {% if not (show_dates and progress.chart) %}pbNoDates{% endif %}">
+        {% if show_dates and progress.chart %}
+        <div class="pbRow pbAxisRow" aria-hidden="true">
+            <div></div>
+            <div class="pbAxis">
+                {% for t in progress.chart.ticks %}<span style="left:{{ t.left }}%">{{ t.label }}</span>{% endfor %}
+            </div>
+            <div></div>
+        </div>
+        {% endif %}
+        {% for p in progress.phases %}
+        {% set shown = p.state if p.state != 'late' or show_late else ('progress' if p.begun else 'upcoming') %}
+        <div class="pbRow pbPhase pb-{{ shown }}" style="--hue:{{ p.hue }}">
+            <div class="pbName">
+                <span class="pbDot">{% if shown == 'done' %}&#10003;{% else %}{{ loop.index }}{% endif %}</span>
+                <div>
+                    <strong>{{ p.name }}</strong>
+                    {% if show_dates and p.dates %}<span>{{ p.dates }}</span>{% endif %}
+                </div>
+            </div>
+            <div class="pbTrack">
+                {% if show_dates and progress.chart %}
+                    {% for t in progress.chart.ticks %}<b class="pbGrid" style="left:{{ t.left }}%"></b>{% endfor %}
+                    {% if progress.chart.today is not none %}<b class="pbToday" style="left:{{ progress.chart.today }}%"></b>{% endif %}
+                {% endif %}
+                {% if show_dates and progress.chart and p.starts and p.ends %}
+                <div class="pbBar" style="left:{{ p.left }}%;width:{{ p.width }}%" title="{{ p.name }}: {{ p.pct }}%, {{ p.dates }}"><i style="width:{{ p.pct }}%"></i></div>
+                {% elif show_dates and progress.chart %}
+                <span class="pbNoDate">{% if team %}Dates not set{% else %}Dates to come{% endif %}</span>
+                {% else %}
+                <div class="pbBar" style="left:0;width:100%" title="{{ p.name }}: {{ p.pct }}%"><i style="width:{{ p.pct }}%"></i></div>
+                {% endif %}
+            </div>
+            <div class="pbEnd">
+                <strong>{{ p.pct }}%</strong>
+                <span class="pbState">{{ {'done': 'Done', 'progress': 'In progress', 'late': 'Late', 'upcoming': 'Not started'}[shown] }}</span>
+            </div>
+            <div class="pbFacts">
+                {% if p.facts and (team or p.facts != 'Nothing added yet') %}<span>{{ p.facts }}</span>{% endif %}
+                {% if team and p.pct < 100 and (p.open_tasks or p.open_mats) %}
+                <details>
+                    <summary>What is left</summary>
+                    <div class="pbLeft">
+                        {% if p.open_tasks %}<div><h4>Tasks to finish ({{ p.open_tasks|length }})</h4><ul>{% for t in p.open_tasks[:10] %}<li>{{ t }}</li>{% endfor %}{% if p.open_tasks|length > 10 %}<li class="pbMore">and {{ p.open_tasks|length - 10 }} more</li>{% endif %}</ul></div>{% endif %}
+                        {% if p.open_mats %}<div><h4>Materials {{ p.mat_verb }} ({{ p.open_mats|length }})</h4><ul>{% for m in p.open_mats[:10] %}<li>{{ m.item_name }} <em>{{ inventory_status_label(m.status) }}</em></li>{% endfor %}{% if p.open_mats|length > 10 %}<li class="pbMore">and {{ p.open_mats|length - 10 }} more</li>{% endif %}</ul></div>{% endif %}
+                    </div>
+                </details>
+                {% endif %}
+            </div>
+        </div>
+        {% else %}
+        <p class="pbEmpty">{% if team %}No phases yet.{% else %}The phases of this project will show here soon.{% endif %}</p>
+        {% endfor %}
+        {% if show_dates and progress.chart and progress.chart.today is not none and progress.phases %}
+        <p class="pbKey"><b></b> Today</p>
+        {% endif %}
+    </section>
+
+    {% if show_updates and progress.updates %}
+    <section class="pbUpdates">
+        <h3>Latest progress</h3>
+        <ul>
+            {% for u in progress.updates %}
+            <li style="--hue:{{ u.hue }}"><span class="pbWhen">{{ u.day }}</span><span class="pbWhat"><strong>{{ u.phase }}</strong> {{ u.text }}{% if team and u.titles %}<em>{{ u.titles|join(', ') }}</em>{% endif %}</span></li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+    <p class="pbUpdated">Updated {{ progress.updated }}</p>
+</div>
+
+<style>
+.pb{max-width:1180px;margin:0 auto;color:#0f172a;font-size:15px;line-height:1.4;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.pb section{background:#fff;border:1px solid #dbe2ea;border-radius:14px;padding:22px 24px;margin:0 0 14px}
+.pb h3{margin:0 0 10px;font-size:17px;color:#0f172a}
+.pbTop{display:grid;grid-template-columns:minmax(220px,1fr) 2fr;gap:28px;align-items:center}
+.pbOverallLine{display:flex;align-items:baseline;gap:10px}
+.pbBig{font-size:54px;font-weight:800;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.pbBigWord{font-size:17px;color:#475569;font-weight:600}
+.pbOverallBar{height:12px;border-radius:999px;background:#e5eaf1;overflow:hidden;margin-top:14px}
+.pbOverallBar i{display:block;height:100%;border-radius:999px;background:#16a34a}
+.pbTiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:0}
+.pbTile{padding:4px 18px;border-left:1px solid #dbe2ea;min-width:0}
+.pbTile span{display:block;font-size:13px;color:#475569}
+.pbTile strong{display:block;font-size:17px;line-height:1.3;overflow-wrap:anywhere;margin-top:2px}
+.pbTile em{font-style:normal;font-weight:500;color:#475569;white-space:nowrap}
+.pb .pbNote{white-space:pre-line;border-left:5px solid #2563eb;font-size:16px}
+.pbRow{display:grid;grid-template-columns:230px minmax(0,1fr) 104px;column-gap:18px;align-items:center}
+.pbAxis{position:relative;height:24px;font-size:13px;color:#475569}
+.pbAxis span{position:absolute;top:0;white-space:nowrap;padding-left:5px}
+.pbPhase{padding:14px 0;border-top:1px solid #edf1f6}
+.pbNoDates .pbPhase:first-child{border-top:0}
+.pbName{display:flex;gap:12px;align-items:center;min-width:0}
+.pbName strong{display:block;font-size:16px;line-height:1.25;overflow-wrap:anywhere}
+.pbName div span{font-size:13.5px;color:#475569}
+.pbDot{flex:0 0 28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:800;
+    border:2px solid var(--hue);color:var(--hue);background:#fff}
+.pb-done .pbDot{background:#15803d;border-color:#15803d;color:#fff}
+.pb-upcoming .pbDot{border-color:#94a3b8;color:#475569}
+.pbTrack{position:relative;height:34px}
+.pbGrid{position:absolute;top:-14px;bottom:-14px;width:1px;background:#e8edf3}
+.pbToday{position:absolute;top:-14px;bottom:-14px;width:2px;margin-left:-1px;background:#dc2626;z-index:3}
+.pbBar{position:absolute;top:5px;height:24px;border-radius:7px;overflow:hidden;z-index:2;background:#e5eaf1;
+    background:color-mix(in srgb,var(--hue) 20%,#fff);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--hue) 45%,#fff)}
+.pbBar i{display:block;height:100%;background:var(--hue)}
+.pb-done .pbBar i{background:#16a34a}
+.pbNoDate{position:absolute;top:7px;left:6px;font-size:13.5px;color:#475569;background:#fff;padding:0 6px;z-index:2}
+.pbEnd{text-align:right}
+.pbEnd strong{display:block;font-size:20px;font-variant-numeric:tabular-nums;line-height:1.1}
+.pbState{font-size:13px;font-weight:700;color:#1d4ed8}
+.pb-done .pbState{color:#15803d}.pb-upcoming .pbState{color:#475569}
+.pb-late .pbState{color:#b91c1c}
+.pbFacts{grid-column:2 / 4;font-size:14px;color:#334155;display:flex;flex-wrap:wrap;gap:2px 16px;align-items:baseline}
+.pbFacts>*{position:relative;z-index:4;background:#fff;padding-right:8px}
+.pbFacts details{flex:0 1 auto}.pbFacts details[open]{flex:1 1 100%}
+.pbFacts summary{cursor:pointer;color:#1d4ed8;font-weight:700}
+.pbLeft{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:6px 28px;padding:8px 0 2px}
+.pbLeft h4{margin:0 0 4px;font-size:14px}
+.pbLeft ul{margin:0;padding-left:18px}.pbLeft li{margin:2px 0}.pbLeft em{font-style:normal;color:#475569}
+.pbMore{color:#475569;list-style:none;margin-left:-18px!important}
+.pbEmpty{margin:0;color:#475569;font-size:16px}
+.pbKey{margin:10px 0 0;font-size:13.5px;color:#475569;display:flex;gap:8px;align-items:center}
+.pbKey b{width:2px;height:16px;background:#dc2626}
+.pbUpdates ul{list-style:none;margin:0;padding:0}
+.pbUpdates li{display:grid;grid-template-columns:72px minmax(0,1fr);gap:14px;padding:8px 0;border-top:1px solid #edf1f6}
+.pbUpdates li:first-child{border-top:0}
+.pbWhen{color:#475569;font-variant-numeric:tabular-nums}
+.pbWhat strong{color:var(--hue,#0f172a)}
+.pbWhat em{display:block;font-style:normal;color:#475569;font-size:14px;overflow-wrap:anywhere}
+.pbUpdated{text-align:center;color:#475569;font-size:13.5px;margin:4px 0 14px}
+@media(max-width:900px){.pbTop{grid-template-columns:1fr;gap:18px}.pbTile{padding-left:14px}.pbRow{grid-template-columns:170px minmax(0,1fr) 96px;column-gap:12px}}
+@media(max-width:700px){
+    .pb section{padding:18px 16px}
+    .pbTiles{grid-template-columns:1fr 1fr;gap:14px 0}
+    .pbTile:nth-child(odd){border-left:0;padding-left:0}
+    .pbRow{grid-template-columns:minmax(0,1fr) auto;row-gap:8px}
+    .pbAxisRow>div:first-child,.pbAxisRow>div:last-child{display:none}
+    .pbAxis,.pbTrack,.pbFacts{grid-column:1 / -1}
+    .pbTrack{grid-row:2}.pbFacts{grid-row:3}
+    .pbAxis{font-size:12px}
+    .pbPhase{padding:16px 0 14px}
+    /* on a phone the dates sit above the bars, so the lines stay in the bar */
+    .pbGrid,.pbToday{top:0;bottom:0}
+}
+@media print{
+    .pb section{break-inside:avoid;padding:14px 16px;margin-bottom:8px}
+    .pbFacts details,.pbKey{display:none}
+    .pbPhase{padding:8px 0;break-inside:avoid}
+}
+</style>
+<script>
+// Stays current while it is open: the board is refreshed every minute.
+(function(){
+    async function refresh(){
+        const board = document.getElementById("progressBoard");
+        if (!board || document.hidden || board.querySelector("details[open]")) return;
+        try {
+            const reply = await fetch(location.pathname, {credentials: "same-origin", cache: "no-store"});
+            if (!reply.ok) return;
+            const page = new DOMParser().parseFromString(await reply.text(), "text/html");
+            const fresh = page.getElementById("progressBoard");
+            if (fresh && fresh.innerHTML !== board.innerHTML) board.innerHTML = fresh.innerHTML;
+        } catch (e) {}
+    }
+    setInterval(refresh, 60000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+})();
+</script>
