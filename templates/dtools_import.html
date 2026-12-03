@@ -11,9 +11,9 @@
     <p class="muted">Search a D-Tools project by name (or paste its GUID) and press one button. ProjectONus creates/updates the project, its rooms, the Needs-Purchase inventory, and the parts catalog automatically.</p>
     {% if dtools_cloud_configured() %}
     <div class="dtoolsFinder">
-        <label>Find a project in D-Tools by name</label>
+        <label>Find it in D-Tools by name or quote number</label>
         <div class="dtoolsFinderRow">
-            <input id="dtoolsSearchInput" placeholder="e.g. Knights Residence">
+            <input id="dtoolsSearchInput" placeholder="e.g. Q-296 or Knights Residence">
             <button type="button" id="dtoolsSearchBtn" data-url="{{ url_for('dtools_search_projects_json') }}">Search D-Tools</button>
         </div>
         <p class="muted">Fills in the GUID for you so you don't have to look it up.</p>
@@ -22,10 +22,11 @@
     </div>
     {% endif %}
     <form method="post" class="dtoolsQuickForm">
+        <input type="hidden" id="dtoolsQuickQuote" name="dtools_quote_id" value="{{ form_values.dtools_quote_id }}">
         <input type="hidden" id="dtoolsQuickKind" name="dtools_kind" value="{{ form_values.dtools_kind }}">
         {# the name shown in the search list wins, so what you picked is what you get #}
         <input type="hidden" id="dtoolsQuickName" name="dtools_picked_name" value="{{ form_values.dtools_picked_name }}">
-        <input id="dtoolsQuickId" name="dtools_project_id" value="{{ form_values.dtools_project_id }}" placeholder="D-Tools Project GUID e.g. 75E98168-77FF-40C9-A8E5-4F0116C943E6" required autofocus>
+        <input id="dtoolsQuickId" name="dtools_project_id" value="{{ form_values.dtools_project_id }}" placeholder="Quote number (Q-296) or D-Tools ID" required autofocus>
         <button type="submit" name="action" value="create_project">Import from D-Tools</button>
     </form>
     {% if not dtools_cloud_configured() %}
@@ -116,21 +117,25 @@
 <form method="post" class="card dtoolsChoice" id="dtoolsChoice">
     <input type="hidden" name="action" value="create_project">
     {% for key, value in form_values.items() if key != 'dtools_quote_id' %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
-    {% if mp.quotes|length < 2 %}<input type="hidden" name="dtools_quote_id" value="{{ form_values.dtools_quote_id }}">{% endif %}
+    {% if mp.quotes|length < 2 %}<input type="hidden" name="dtools_quote_id" value="{{ form_values.dtools_quote_id if mp.quote_chosen }}">{% endif %}
     <h3>What should we do with this D-Tools job? <a class="dtoolsStartOver" href="{{ url_for('dtools_import') }}">Start over</a></h3>
     <p><strong>{{ result.project_info.project_name or mp.quote_name }}</strong>{% if result.project_info.customer_name %} &mdash; {{ result.project_info.customer_name }}{% endif %}</p>
     {% if linked %}<p class="dtoolsChoiceNote">This job was imported before into {% for p in linked %}<a href="{{ url_for('project_materials', project_id=p.id) }}">{{ p.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}. You can still change your mind below.</p>{% endif %}
 
+    {% if mp.quote and mp.quote_chosen %}<p class="dtoolsQuoteNow">Quote <strong>{{ [mp.quote.number, mp.quote.name]|select|join(' ') }}</strong> <small>{{ [mp.quote.state, mp.quote.date]|select|join(' · ') }}{% if mp.quote.price %} · ${{ '{:,.2f}'.format(mp.quote.price) }}{% endif %}</small></p>{% endif %}
     {% if mp.quotes|length > 1 %}
+    {% if mp.quote_chosen %}<details class="dtoolsOtherQuotes"><summary>Wrong quote? Pick another one</summary>{% endif %}
     <fieldset class="dtoolsQuotes">
-        <legend>This job has {{ mp.quotes|length }} quotes. Which one?</legend>
+        <legend>{% if mp.quote_chosen %}Quotes of this job{% else %}This job has {{ mp.quotes|length }} quotes. Click the one to import.{% endif %}</legend>
         {% for q in mp.quotes %}
-        <label><input type="radio" name="dtools_quote_id" value="{{ q.id }}" {% if q.id == form_values.dtools_quote_id %}checked{% endif %}>
+        <label><input type="radio" name="dtools_quote_id" value="{{ q.id }}" {% if mp.quote_chosen and q.id == form_values.dtools_quote_id %}checked{% endif %}>
             <span><strong>{{ q.name }}</strong><small>{{ [q.number, q.state, q.date]|select|join(' · ') }}{% if q.price %} · ${{ '{:,.2f}'.format(q.price) }}{% endif %}</small></span></label>
         {% endfor %}
         <noscript><button type="submit" name="merge_decision" value="">Show this quote</button></noscript>
     </fieldset>
+    {% if mp.quote_chosen %}</details>{% endif %}
     {% endif %}
+    {% if mp.quote_chosen %}
 
     <details class="dtoolsChoiceItems" {% if result['items']|length <= 12 %}open{% endif %}>
         <summary>{{ result.material_count }} material item(s){% if result.labor_count %} and {{ result.labor_count }} labor/service item(s){% endif %} found</summary>
@@ -144,9 +149,11 @@
             <label>Project name</label>
             <input name="new_project_name" value="{{ mp.new_name }}" maxlength="200">
             {% if mp.held %}
-            <label class="dtoolsMove"><input type="checkbox" name="move_items" value="1" checked>
-                <span>Move {{ mp.held|length }} item(s) already imported from this quote into the new project:
-                {% for row in mp.held[:8] %}<em>{{ row.item_model or row.item_name }} (now in {{ row.project_name }}){% if row.is_busy %}, stays there because it is on an order or a task{% endif %}</em>{% endfor %}{% if mp.held|length > 8 %}<em>and {{ mp.held|length - 8 }} more</em>{% endif %}</span></label>
+            <div class="dtoolsMoveList">
+            <p>Already imported before. Checked items move here instead of being added twice:</p>
+            {% for row in mp.held %}<label class="dtoolsMove"><input type="checkbox" name="move_item_ids" value="{{ row.id }}" {% if row.status == 'needs_purchase' or row.is_busy %}checked{% endif %}>
+                <span>{{ row.item_model or row.item_name }}<em>Now in {{ row.project_name }} · {{ row.status_label }}{% if row.is_busy %} · on an order or a task, so it stays there{% endif %}</em></span></label>{% endfor %}
+            </div>
             {% endif %}
             <button type="submit" name="merge_decision" value="new">Create new project</button>
         </section>
@@ -167,6 +174,7 @@
             <button type="submit" name="merge_decision" value="merge" class="btn-secondary">Update project</button>
         </section>
     </div>
+    {% endif %}
 </form>
 <style>
 .dtoolsChoice{border-left:4px solid var(--primary)}.dtoolsStartOver{font-size:14px;font-weight:400;margin-left:8px}
@@ -177,7 +185,9 @@
 .dtoolsChoiceGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px}
 .dtoolsChoiceGrid section{border:1px solid var(--border);border-radius:10px;padding:14px;display:flex;flex-direction:column;min-width:0}.dtoolsChoiceMain{border-color:var(--primary)!important;border-width:2px!important}
 .dtoolsChoiceGrid h4{margin:0}.dtoolsChoiceGrid input:not([type=checkbox]),.dtoolsChoiceGrid select{width:100%;box-sizing:border-box}.dtoolsChoiceGrid button{margin-top:auto!important}
-.dtoolsChoiceGrid button{width:100%}.dtoolsMove{display:flex!important;gap:8px;align-items:flex-start;margin:4px 0 12px;font-weight:400}.dtoolsMove input{width:auto!important;margin:3px 0 0!important}.dtoolsMove em{display:block;font-style:normal;color:var(--muted);font-size:13px}
+.dtoolsChoiceGrid button{width:100%}.dtoolsMove{display:flex!important;gap:8px;align-items:flex-start;margin:4px 0 12px;font-weight:400}.dtoolsMoveList{max-height:260px;overflow-y:auto}.dtoolsMoveList p{margin:4px 0 8px;color:var(--muted)}
+.dtoolsQuoteNow small{display:block;color:var(--muted)}.dtoolsOtherQuotes{margin-bottom:12px}.dtoolsOtherQuotes summary{cursor:pointer;color:var(--muted)}
+.dtoolsMove input{width:auto!important;margin:3px 0 0!important}.dtoolsMove em{display:block;font-style:normal;color:var(--muted);font-size:13px}
 </style>
 <script>
 (function(){
@@ -330,6 +340,7 @@
     const results=document.getElementById("dtoolsSearchResults");
     const idInput=document.getElementById("dtoolsQuickId");
     const kindInput=document.getElementById("dtoolsQuickKind");
+    const quoteInput=document.getElementById("dtoolsQuickQuote");
     const nameInput=document.getElementById("dtoolsQuickName");
     if(!btn||!input)return;
     function esc(s){return (s||"").toString().replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
@@ -341,18 +352,18 @@
             const resp=await fetch(btn.dataset.url,{method:"POST",body:fd});
             const data=await resp.json();
             if(!resp.ok||!data.ok)throw new Error(data.error||"Search failed.");
-            if(!data.results.length){status.textContent="No matching D-Tools projects or opportunities found.";return;}
+            if(!data.results.length){status.textContent="Nothing found in D-Tools for that name or quote number.";return;}
             status.className="dtoolsSearchStatus ok";status.textContent=`Found ${data.results.length} result(s). Click one to use it.`;
             results.innerHTML=data.results.map(p=>{
-                const kindLabel=p.kind==="opportunity"?"Opportunity / Quote":"Project";
-                const meta=[kindLabel,p.number,p.client,p.stage].filter(Boolean).map(esc).join(" · ");
-                return `<div class="dtoolsResultRow"><div><strong>${esc(p.name)}</strong><div class="meta">${meta}</div></div><button type="button" class="dtoolsUse" data-id="${esc(p.id)}" data-kind="${esc(p.kind||'')}" data-name="${esc(p.name)}">Use this</button></div>`;
+                const kindLabel=p.quote_id?"Quote":p.kind==="opportunity"?"Opportunity / Quote":"Project";
+                const meta=(p.quote_id?[kindLabel,p.name,p.stage]:[kindLabel,p.number,p.client,p.stage]).filter(Boolean).map(esc).join(" · ");
+                return `<div class="dtoolsResultRow"><div><strong>${esc(p.quote_id?[p.number,p.quote_name].filter(Boolean).join(" "):p.name)}</strong><div class="meta">${meta}</div></div><button type="button" class="dtoolsUse" data-id="${esc(p.id)}" data-kind="${esc(p.kind||'')}" data-quote="${esc(p.quote_id||'')}" data-label="${esc(p.quote_id?p.number+" "+p.quote_name:p.name)}" data-name="${esc(p.name)}">Use this</button></div>`;
             }).join("");
         }catch(err){
             status.className="dtoolsSearchStatus err";status.textContent=err.message||"Search failed.";
         }finally{btn.disabled=false;}
     }
-    if(idInput)idInput.addEventListener("input",()=>{if(kindInput)kindInput.value="";if(nameInput)nameInput.value="";});
+    if(idInput)idInput.addEventListener("input",()=>{if(kindInput)kindInput.value="";if(nameInput)nameInput.value="";if(quoteInput)quoteInput.value="";});
     btn.addEventListener("click",runSearch);
     input.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();runSearch();}});
     results.addEventListener("click",e=>{
@@ -361,9 +372,10 @@
         if(idInput)idInput.value=use.dataset.id;
         if(kindInput)kindInput.value=use.dataset.kind||"";
         if(nameInput)nameInput.value=use.dataset.name||"";
+        if(quoteInput)quoteInput.value=use.dataset.quote||"";
         status.className="dtoolsSearchStatus ok";
-        status.textContent=use.dataset.name
-            ? `Selected "${use.dataset.name}". Now press Import from D-Tools.`
+        status.textContent=use.dataset.label
+            ? `Selected "${use.dataset.label}". Now press Import from D-Tools.`
             : "Selected. Now press Import from D-Tools.";
         results.innerHTML="";
         if(idInput)idInput.scrollIntoView({block:"center"});
