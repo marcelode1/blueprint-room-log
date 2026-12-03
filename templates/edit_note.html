@@ -17,7 +17,7 @@
             audio move with it.</p>
 
         <label>Comment</label>
-        <textarea name="comment" rows="6" required>{{ note.comment }}</textarea>
+        <textarea name="comment" rows="6"{% if not note.photo_file and not note.audio_file %} required{% endif %}>{{ note.comment }}</textarea>
         <button type="submit">Save Changes</button>
     </form>
 </div>

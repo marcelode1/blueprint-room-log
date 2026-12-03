@@ -1,0 +1,24 @@
+{# Put one comment, picture or audio in another room. Needs: n, room, rooms #}
+{% if rooms|length > 1 and can_move_note(n) %}
+{% set has_comment = (n.comment or '')|trim %}
+<details class="noteMove">
+    <summary>Move to Another Room</summary>
+    <form method="post" action="{{ url_for('move_note', note_id=n.id) }}">
+        {% if [has_comment, n.photo_file, n.audio_file]|select|list|length > 1 %}
+        <label>What to move
+        <select name="part">
+            <option value="all">Everything here</option>
+            {% if n.photo_file and has_perm("see_pictures") %}<option value="photo">Only the picture</option>{% endif %}
+            {% if has_comment and has_perm("see_comments") %}<option value="comment">Only the comment</option>{% endif %}
+            {% if n.audio_file and has_perm("see_audio") %}<option value="audio">Only the audio</option>{% endif %}
+        </select></label>
+        {% endif %}
+        <label>Move to
+        <select name="room_id" required>
+            <option value="">Choose a room</option>
+            {% for r in rooms|sort(attribute="name") if r.id != room.id %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}
+        </select></label>
+        <button type="submit">Move</button>
+    </form>
+</details>
+{% endif %}

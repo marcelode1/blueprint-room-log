@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-03 V13"
+APP_BUILD = "2026-12-03 V14"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -1202,6 +1202,7 @@ def init_db():
         "CREATE TABLE IF NOT EXISTS project_delete_codes (id SERIAL PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE, admin_id INTEGER REFERENCES users(id) ON DELETE CASCADE, pin_hash TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS task_delete_codes (id SERIAL PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, admin_id INTEGER REFERENCES users(id) ON DELETE CASCADE, pin_hash TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS room_delete_codes (id SERIAL PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, admin_id INTEGER REFERENCES users(id) ON DELETE CASCADE, pin_hash TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS room_old_names (id SERIAL PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, name TEXT NOT NULL, changed_by INTEGER REFERENCES users(id) ON DELETE SET NULL, changed_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS attendance_delete_codes (id SERIAL PRIMARY KEY, ci_id INTEGER, co_id INTEGER, admin_id INTEGER REFERENCES users(id) ON DELETE CASCADE, pin_hash TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS project_report_action_codes (id SERIAL PRIMARY KEY, admin_id INTEGER REFERENCES users(id) ON DELETE CASCADE, action TEXT NOT NULL, task_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE, source_type TEXT, source_id INTEGER, next_url TEXT, pin_hash TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS worker_location_pings (id SERIAL PRIMARY KEY, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE, project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL, attendance_event_id INTEGER REFERENCES attendance_events(id) ON DELETE SET NULL, latitude DOUBLE PRECISION NOT NULL, longitude DOUBLE PRECISION NOT NULL, accuracy DOUBLE PRECISION, address TEXT, event_timezone TEXT, created_at TEXT NOT NULL)",
@@ -3694,7 +3695,7 @@ def notification_target_url(conn, event):
                 "SELECT id FROM rooms WHERE project_id = %s AND lower(name) = lower(%s) ORDER BY id LIMIT 1",
                 (project_id, room_name)
             ).fetchone()
-            room_id = row["id"] if row else None
+            room_id = row["id"] if row else project_room_lookup(conn, project_id, lambda n: (n or "").strip().lower()).get(room_name.lower())
     if room_id:
         return url_for("mobile_room" if is_mobile_request() else "room", room_id=room_id)
     if project_id:
@@ -6105,6 +6106,26 @@ def dtools_extract_materials(payload, external_ref):
     return materials
 
 
+def project_room_lookup(conn, project_id, make_key):
+    """Room name -> id. A renamed room still answers to its old names, so a
+    D-Tools import or a proposal that uses one does not make a second room."""
+    lookup = {}
+    for room in conn.execute("SELECT id, name FROM rooms WHERE project_id = %s", (project_id,)).fetchall():
+        lookup[make_key(room["name"])] = room["id"]
+    for row in conn.execute(
+        """
+        SELECT room_old_names.room_id, room_old_names.name
+        FROM room_old_names JOIN rooms ON rooms.id = room_old_names.room_id
+        WHERE rooms.project_id = %s ORDER BY room_old_names.id DESC
+        """,
+        (project_id,)
+    ).fetchall():
+        key = make_key(row["name"])
+        if key:
+            lookup.setdefault(key, row["room_id"])
+    return lookup
+
+
 def match_dtools_room(room_lookup, location):
     location_key = normalize_lookup_key(location)
     if not location_key:
@@ -6119,8 +6140,7 @@ def match_dtools_room(room_lookup, location):
 
 def import_dtools_materials(conn, project_id, external_ref, payload, change_order="", skip_rows=None):
     ensure_part_catalog_tables(conn)
-    rooms = conn.execute("SELECT id, name FROM rooms WHERE project_id = %s", (project_id,)).fetchall()
-    room_lookup = {normalize_lookup_key(room["name"]): room["id"] for room in rooms}
+    room_lookup = project_room_lookup(conn, project_id, normalize_lookup_key)
     materials = dtools_extract_materials(payload, external_ref)
     imported = 0
     catalog_saved = 0
@@ -6384,8 +6404,7 @@ def dtools_items_in_other_projects(conn, external_ref, materials, quote_id="", p
 def move_dtools_items_to_project(conn, project_id, rows, quote_id=""):
     """Undo a merge: take the lines out of the project they were merged into.
     A line already on an order or a task stays, so nothing there breaks."""
-    rooms = conn.execute("SELECT id, name FROM rooms WHERE project_id = %s", (project_id,)).fetchall()
-    room_lookup = {normalize_lookup_key(room["name"]): room["id"] for room in rooms}
+    room_lookup = project_room_lookup(conn, project_id, normalize_lookup_key)
     moved, stayed = [], []
     for row in rows:
         if row["is_busy"]:
@@ -6526,11 +6545,7 @@ def create_project_from_dtools_preview(conn, project_info, locations, payload, e
         created_project = True
         renamed_from = ""
 
-    existing_rooms = conn.execute(
-        "SELECT id, name FROM rooms WHERE project_id = %s",
-        (project_id,)
-    ).fetchall()
-    room_lookup = {normalize_lookup_key(room["name"]) for room in existing_rooms}
+    room_lookup = set(project_room_lookup(conn, project_id, normalize_lookup_key))
     rooms_created = 0
     for location in locations or []:
         room_name = (location or "").strip()
@@ -13681,8 +13696,7 @@ def create_estimate_bom(estimate_id):
 
     rooms = {}
     try:
-        for room in conn.execute("SELECT id, name FROM rooms WHERE project_id = %s", (project_id,)).fetchall():
-            rooms[(room.get("name") or "").strip().lower()] = room.get("id")
+        rooms = project_room_lookup(conn, project_id, lambda name: (name or "").strip().lower())
     except Exception as e:
         conn.rollback()
         print("Room lookup skipped:", e)
@@ -15772,7 +15786,7 @@ def preview_dtools_inventory(project_id):
         source_ref = dtools_source_ref_for_project(external_ref, payload, project_id)
         items = dtools_extract_materials(payload, source_ref)
         rooms = conn.execute("SELECT id, name FROM rooms WHERE project_id = %s ORDER BY name", (project_id,)).fetchall()
-        room_lookup = {normalize_lookup_key(room["name"]): room["id"] for room in rooms}
+        room_lookup = project_room_lookup(conn, project_id, normalize_lookup_key)
         room_name_by_id = {room["id"]: room["name"] for room in rooms}
         for item in items:
             room_id = match_dtools_room(room_lookup, item.get("location"))
@@ -19721,6 +19735,153 @@ def confirm_delete_project(project_id):
 
     conn.close()
     return render_template("delete_project_confirm.html", project=project)
+
+
+def can_rename_rooms():
+    return is_main_admin() or has_perm("create_rooms")
+
+
+app.jinja_env.globals["can_rename_rooms"] = can_rename_rooms
+
+
+@app.route("/room/<int:room_id>/rename", methods=["POST"])
+@login_required
+def rename_room(room_id):
+    """Only the name changes. Everything in the room is tied to its number, so
+    tasks, materials, comments, pictures and the plan outline stay with it."""
+    conn = db()
+    room = conn.execute("SELECT id, name, project_id FROM rooms WHERE id = %s", (room_id,)).fetchone()
+    if not room or not user_can_access_project(conn, room["project_id"]):
+        conn.close()
+        flash("Room not found.")
+        return redirect(url_for("index"))
+    back = redirect(url_for("mobile_room" if is_mobile_request() else "room", room_id=room_id))
+    if not can_rename_rooms():
+        conn.close()
+        flash("You do not have permission to rename rooms.")
+        return back
+    name = " ".join(request.form.get("name", "").split())
+    if not name or len(name) > 120:
+        conn.close()
+        flash("Type the new room name." if not name else "That room name is too long.")
+        return back
+    if name == room["name"]:
+        conn.close()
+        flash("That is already the room's name.")
+        return back
+    ensure_estimate_tables(conn)
+    # One change at a time per project, so two rooms cannot get the same name.
+    conn.execute("SELECT id FROM projects WHERE id = %s FOR UPDATE", (room["project_id"],))
+    same = conn.execute(
+        "SELECT name FROM rooms WHERE project_id = %s AND id <> %s AND lower(btrim(name)) = lower(%s) LIMIT 1",
+        (room["project_id"], room_id, name)
+    ).fetchone()
+    if same:
+        conn.rollback()
+        conn.close()
+        flash(f"This project already has a room named {same['name']}. Use a different name.")
+        return back
+    conn.execute("UPDATE rooms SET name = %s WHERE id = %s", (name, room_id))
+    conn.execute(
+        "DELETE FROM room_old_names WHERE room_id = %s AND lower(btrim(name)) IN (lower(btrim(%s)), lower(%s))",
+        (room_id, room["name"], name)
+    )
+    if normalize_lookup_key(room["name"]) != normalize_lookup_key(name):
+        conn.execute(
+            "INSERT INTO room_old_names (room_id, name, changed_by, changed_at) VALUES (%s, %s, %s, %s)",
+            (room_id, room["name"], session.get("user_id"), utc_now_iso())
+        )
+    # Places that keep the name as text. Proposals and invoices already sent
+    # to the customer are left exactly as they were sent.
+    conn.execute(
+        "UPDATE inventory_items SET location_detail = %s WHERE room_id = %s AND lower(btrim(location_detail)) = lower(btrim(%s))",
+        (name, room_id, room["name"])
+    )
+    for lines, parent, key in (("estimate_lines", "estimates", "estimate_id"), ("invoice_lines", "invoices", "invoice_id")):
+        signed = " AND doc.signed_at IS NULL" if parent == "estimates" else ""
+        conn.execute(
+            f"""
+            UPDATE {lines} AS line SET location = %s
+            FROM {parent} AS doc
+            WHERE line.{key} = doc.id AND doc.project_id = %s AND doc.status = 'draft'
+              AND doc.sent_at IS NULL{signed} AND lower(btrim(line.location)) = lower(btrim(%s))
+            """,
+            (name, room["project_id"], room["name"])
+        )
+    conn.commit()
+    conn.close()
+    flash(f"Room renamed from {room['name']} to {name}. Everything in the room is still here.")
+    return back
+
+
+NOTE_PARTS = {"comment": "comment", "photo": "photo_file", "audio": "audio_file"}
+
+
+def can_move_note(note):
+    return is_main_admin() or has_perm("edit_comments") or note.get("user_id") == session.get("user_id")
+
+
+app.jinja_env.globals["can_move_note"] = can_move_note
+
+
+@app.route("/note/<int:note_id>/move", methods=["POST"])
+@login_required
+def move_note(note_id):
+    """Put a comment, its picture or its audio in another room of the project."""
+    conn = db()
+    note = conn.execute(
+        "SELECT notes.*, rooms.project_id FROM notes JOIN rooms ON notes.room_id = rooms.id WHERE notes.id = %s FOR UPDATE OF notes",
+        (note_id,)
+    ).fetchone()
+    if not note or not user_can_access_project(conn, note["project_id"]):
+        conn.close()
+        flash("Comment not found.")
+        return redirect(url_for("index"))
+    back = redirect(url_for("mobile_room" if is_mobile_request() else "room", room_id=note["room_id"], tab="notes"))
+
+    def stop(message):
+        conn.rollback()
+        conn.close()
+        flash(message)
+        return back
+
+    if not can_move_note(note):
+        return stop("You do not have permission to move this.")
+    room_id = project_room_id_or_none(conn, note["project_id"], request.form.get("room_id"))
+    if not room_id:
+        return stop("Choose the room to move it to.")
+    if room_id == note["room_id"]:
+        return stop("It is already in this room.")
+    part = request.form.get("part", "all")
+    if part != "all" and part not in NOTE_PARTS:
+        return stop("Choose what to move.")
+    if part != "all" and not (note[NOTE_PARTS[part]] or "").strip():
+        return stop(f"There is no {'picture' if part == 'photo' else part} left here to move.")
+    others = [p for p, column in NOTE_PARTS.items() if p != part and (note[column] or "").strip()]
+    if part == "all" or not others:
+        conn.execute("UPDATE notes SET room_id = %s WHERE id = %s", (room_id, note_id))
+    else:
+        # The rest stays here; the part that moves keeps its person and dates.
+        kept = {"comment": "", "photo_file": None, "audio_file": None}
+        kept[NOTE_PARTS[part]] = note[NOTE_PARTS[part]]
+        conn.execute(
+            "INSERT INTO notes (room_id, user_id, note_date, comment, photo_file, audio_file, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (room_id, note["user_id"], note["note_date"], kept["comment"], kept["photo_file"], kept["audio_file"], note["created_at"])
+        )
+        conn.execute(
+            f"UPDATE notes SET {NOTE_PARTS[part]} = %s WHERE id = %s",
+            ("" if part == "comment" else None, note_id)
+        )
+    target = conn.execute("SELECT name FROM rooms WHERE id = %s", (room_id,)).fetchone()
+    conn.commit()
+    conn.close()
+    moved = part
+    if part == "all":
+        have = [p for p, column in NOTE_PARTS.items() if (note[column] or "").strip()]
+        moved = have[0] if len(have) == 1 else "all"
+    words = {"comment": "Comment", "photo": "Picture", "audio": "Audio", "all": "Everything in this entry was"}
+    flash(f"{words[moved]} moved to {target['name']}.")
+    return back
 
 
 @app.route("/room/<int:room_id>/delete", methods=["POST"])
@@ -24937,6 +25098,7 @@ def backup():
         ("projects", "id"),
         ("project_blueprints", "id"),
         ("rooms", "id"),
+        ("room_old_names", "id"),
         ("notes", "id"),
         ("tasks", "id"),
         ("task_attachments", "id"),

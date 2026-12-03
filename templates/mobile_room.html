@@ -11,6 +11,7 @@
             <option value="{{ url_for('mobile_room', room_id=r.id) }}" {% if r.id == room.id %}selected{% endif %}>{{ r.name }}</option>
         {% endfor %}
     </select>
+    {% include "_room_rename.html" %}
 </div>
 
 {# One section at a time - tap a button to pick what you want to see. #}
@@ -117,7 +118,8 @@
             <p>{{ n.comment }}</p>
             {% if n.photo_file %}<img class="photo" src="{{ url_for('storage_file', storage_path=n.photo_file) }}">{% endif %}
             {% if n.audio_file %}<audio controls style="width:100%;margin-top:8px;"><source src="{{ url_for('storage_file', storage_path=n.audio_file) }}"></audio>{% endif %}
-            {% if is_main_admin() or has_perm("edit_comments") or n.user_id == session.get("user_id") %}
+            {% include "_note_move.html" %}
+            {% if can_move_note(n) %}
                 <a class="btn-link btn-secondary" href="{{ url_for('edit_note', note_id=n.id, next=request.full_path) }}">Edit Comment</a>
             {% endif %}
         </div>
@@ -127,6 +129,7 @@
 </div>
 </section>
 <style>
+.noteMove{margin:8px 0}.noteMove>summary{display:inline-block;list-style:none;cursor:pointer;padding:9px 13px;border-radius:8px;background:#475569;color:#fff;font-size:13px;font-weight:800}.noteMove>summary::-webkit-details-marker{display:none}.noteMove form{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin:10px 0 0;padding:12px;border:1px solid var(--border);border-radius:10px;background:rgba(37,99,235,.05);max-width:760px}.noteMove label{margin:0;font-weight:800;font-size:13px;flex:1 1 200px}.noteMove select{display:block;width:100%;margin:4px 0 0}.noteMove button{width:auto;margin:0}@media(max-width:760px){.noteMove>summary{display:block;text-align:center;padding:13px;font-size:15px;border-radius:12px}.noteMove label,.noteMove button{flex:1 1 100%}}
 .mRoomTop h2{margin-bottom:4px}.mRoomProject{margin:0 0 12px}
 .mRoomTabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 14px}
 .mRoomTab{margin:0!important;min-height:52px;padding:10px 8px!important;font-size:15px!important;font-weight:800;border-radius:12px!important;border:1px solid var(--border)!important;background:var(--card);color:var(--text,inherit);display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:var(--shadow);cursor:pointer}

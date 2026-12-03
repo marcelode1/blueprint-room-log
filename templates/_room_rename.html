@@ -1,0 +1,21 @@
+{# Change the room's name. Needs: room #}
+{% if can_rename_rooms() %}
+<details class="roomRename">
+    <summary>Edit Room Name</summary>
+    <form method="post" action="{{ url_for('rename_room', room_id=room.id) }}">
+        <label for="roomNewName">New room name</label>
+        <input id="roomNewName" name="name" value="{{ room.name }}" maxlength="120" required autocomplete="off">
+        <button type="submit">Save Name</button>
+        <p class="muted">Only the name changes. Tasks, inventory, comments and pictures stay in this room.</p>
+    </form>
+</details>
+<style>
+.roomRename>summary{display:inline-block;list-style:none;cursor:pointer;padding:8px 12px;border-radius:8px;background:#475569;color:#fff;font-size:13px;font-weight:800}
+.roomRename>summary::-webkit-details-marker{display:none}
+.roomRename[open]{flex:1 1 100%}
+.roomRename form{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:10px 0 0!important;padding:12px;border:1px solid var(--border);border-radius:10px;background:rgba(37,99,235,.05)}
+.roomRename form label{margin:0;font-weight:800}.roomRename form input{flex:1 1 240px;max-width:420px;width:auto;margin:0}
+.roomRename form button{width:auto;margin:0}.roomRename form p{flex:1 1 100%;margin:0;font-size:13px}
+@media(max-width:760px){.roomRename>summary{display:block;text-align:center;padding:13px;font-size:15px;border-radius:12px;margin-top:8px}.roomRename form input{max-width:none;flex:1 1 100%;width:100%}.roomRename form button{width:100%}}
+</style>
+{% endif %}
