@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-03 V1"
+APP_BUILD = "2026-12-03 V2"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -3985,10 +3985,10 @@ def cron_auto_clock_out():
     return jsonify({"closed": len(closed)})
 
 
-def task_email_body(task, assigned=None, project=None):
+def task_email_body(task, assigned=None, project=None, updated=False):
     address = task_project_address(task, project)
     lines = [
-        "A task was assigned in ProjectONus.",
+        "A task assigned to you was changed in ProjectONus." if updated else "A task was assigned in ProjectONus.",
         "",
         f"Task #: {task.get('task_number') or '-'}",
         f"Task: {task_display_name(task)}",
@@ -4018,7 +4018,7 @@ def task_email_body(task, assigned=None, project=None):
     return "\n".join(lines)
 
 
-def send_task_assignment_email(task, assigned, project):
+def send_task_assignment_email(task, assigned, project, updated=False):
     attachments = []
     seen_paths = set()
     for task_attachment in task.get("_attachments", []) or []:
@@ -4038,13 +4038,13 @@ def send_task_assignment_email(task, assigned, project):
     if assigned.get("email"):
         send_email(
             assigned["email"],
-            f"ProjectONus task assigned - {task_display_name(task)}",
-            task_email_body(task, assigned, project),
+            f"ProjectONus task {'updated' if updated else 'assigned'} - {task_display_name(task)}",
+            task_email_body(task, assigned, project, updated),
             attachments=attachments
         )
 
 
-def send_task_assignment_sms(task, assigned, project):
+def send_task_assignment_sms(task, assigned, project, updated=False):
     if not assigned.get("sms_enabled") or not assigned.get("phone_number"):
         return False
     project_name = project.get("name") if project else task.get("project_name")
@@ -4053,7 +4053,7 @@ def send_task_assignment_sms(task, assigned, project):
     route_text = f" Route: {route}" if route else ""
     return send_sms(
         assigned["phone_number"],
-        f"ProjectONus task assigned: {task_display_name(task)} for {project_name or 'your project'} at {task_schedule_text(task)}.{route_text} Open the app notification and press Received: {external_url('notifications')}"
+        f"ProjectONus task {'updated' if updated else 'assigned'}: {task_display_name(task)} for {project_name or 'your project'} at {task_schedule_text(task)}.{route_text} Open the app notification and press Received: {external_url('notifications')}"
     )
 
 
@@ -4091,7 +4091,11 @@ def mark_task_received(conn, task):
     if not task or task.get("accepted_at"):
         return False
     accepted_at = utc_now_iso()
-    conn.execute("UPDATE tasks SET accepted_at = %s, status = %s WHERE id = %s", (accepted_at, "received", task["id"]))
+    # A task sent again after an edit may already be under way: confirming it
+    # must not take its progress back to Received.
+    current = normalize_task_status(task.get("status"))
+    status = "received" if current in ["sent_to_worker", "received"] else current
+    conn.execute("UPDATE tasks SET accepted_at = %s, status = %s WHERE id = %s", (accepted_at, status, task["id"]))
     conn.execute(
         """
         UPDATE login_events
@@ -19792,7 +19796,11 @@ def edit_task(task_id):
             return redirect(url_for("edit_task", task_id=task_id, next=next_url))
 
         assigned_changed = assigned_user_id != task.get("assigned_user_id")
-        reset_received = (assigned_changed or requested_status == "sent_to_worker") and not task_is_completed(requested_status)
+        # Every edit goes out again, so the worker has to confirm it again. Work
+        # already under way keeps its status; a closed task stays closed.
+        reset_received = not task_is_completed(requested_status)
+        if requested_status == "received" or (assigned_changed and reset_received):
+            requested_status = "sent_to_worker"
         assigned_permissions = permissions_for_user_record(conn, assigned)
         assigned_require_picture = False
         assigned_allow_picture = bool(assigned_permissions.get("add_pictures") or assigned_require_picture)
@@ -19839,11 +19847,11 @@ def edit_task(task_id):
                 task_id
             )
         )
-        if reset_received:
-            conn.execute(
-                "UPDATE login_events SET is_read = TRUE WHERE task_id = %s AND event_type = 'task_assigned'",
-                (task_id,)
-            )
+        # Only the new alert stays unread; the ones from before the edit are old news.
+        conn.execute(
+            "UPDATE login_events SET is_read = TRUE WHERE task_id = %s AND event_type = 'task_assigned'",
+            (task_id,)
+        )
         updated_task = conn.execute("SELECT * FROM tasks WHERE id = %s", (task_id,)).fetchone()
         inserted_attachments, first_photo, first_audio, saved_room_ids = insert_task_attachments(conn, task_id, attachment_uploads)
         updated_task = apply_task_legacy_media(conn, updated_task, first_photo, first_audio)
@@ -19857,14 +19865,17 @@ def edit_task(task_id):
             "task_assigned",
             updated_task.get("project_id"),
             updated_task.get("id"),
-            f"Task updated: {task_display_name(updated_task)}. Be there {task_schedule_text(updated_task)}."
+            f"{'New task assigned' if assigned_changed else 'Task updated'}: {task_display_name(updated_task)}. Be there {task_schedule_text(updated_task)}."
         )
         conn.commit()
         project = conn.execute("SELECT * FROM projects WHERE id = %s", (task["project_id"],)).fetchone()
-        send_task_assignment_email(updated_task, assigned, project)
-        send_task_assignment_sms(updated_task, assigned, project)
+        send_task_assignment_email(updated_task, assigned, project, updated=not assigned_changed)
+        send_task_assignment_sms(updated_task, assigned, project, updated=not assigned_changed)
         conn.close()
-        flash("Task updated and worker notified.")
+        if reset_received:
+            flash(f"Task saved and sent {'to' if assigned_changed else 'again to'} {assigned['name']}.")
+        else:
+            flash("Task saved. It is marked completed, so it was not reopened; the worker was notified.")
         return redirect(next_url)
 
     task = load_task_details(conn, [task])[0]

@@ -275,7 +275,7 @@
     function showToast(latest){
         if(!toast||!latest)return;
         const isTask=latest.event_type==="task_assigned";
-        const title=isTask?"New Task Assigned":"New Notification";
+        const title=isTask?((latest.message||"").startsWith("Task updated")?"Task Updated":"New Task Assigned"):"New Notification";
         const parts=[];
         if(latest.task_title)parts.push(latest.task_title);
         if(latest.project_name)parts.push(latest.project_name);
