@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-03 V10"
+APP_BUILD = "2026-12-03 V11"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -16716,6 +16716,11 @@ def seed_project_template(conn, project_id, template):
     position = max([r["position"] for r in rows], default=-1) + 1
     for name in template["phases"]:
         if name.strip().lower() in have:
+            # asked for again: a bar that was put away comes back
+            conn.execute(
+                "UPDATE project_phases SET hidden = FALSE WHERE project_id = %s AND lower(trim(name)) = %s AND hidden IS TRUE",
+                (project_id, name.strip().lower())
+            )
             continue
         conn.execute(
             "INSERT INTO project_phases (project_id, name, position, mode, manual_pct, created_at) VALUES (%s, %s, %s, 'auto', 0, %s)",
@@ -16743,15 +16748,23 @@ def phase_linked_names(phase):
 
 def link_material_phases(phases, material_names):
     """Which bar each material phase belongs to: the one picked by hand, then the
-    same name, then a longer name that contains it (Trim -> Device Trim-Out)."""
+    same name, then a longer name that contains it (Trim -> Device Trim-Out).
+    A bar that was put away keeps its materials only while no bar on the page
+    can take them; otherwise a new Rough-In bar would stay empty."""
+    def best(key, bars):
+        found = next((p for p in bars if key in [n.lower() for n in phase_linked_names(p)]), None)
+        if not found:
+            found = next((p for p in bars if (p["name"] or "").strip().lower() == key), None)
+        if not found and len(key) >= 3:
+            found = next((p for p in bars if re.search(r"\b" + re.escape(key), (p["name"] or "").lower())), None)
+        return found
+
+    shown = [p for p in phases if not p.get("hidden")]
+    put_away = [p for p in phases if p.get("hidden")]
     links = {}
     for name in material_names:
         key = name.strip().lower()
-        found = next((p for p in phases if key in [n.lower() for n in phase_linked_names(p)]), None)
-        if not found:
-            found = next((p for p in phases if (p["name"] or "").strip().lower() == key), None)
-        if not found and len(key) >= 3:
-            found = next((p for p in phases if re.search(r"\b" + re.escape(key), (p["name"] or "").lower())), None)
+        found = best(key, shown) or best(key, put_away)
         links[key] = found["id"] if found else None
     return links
 
@@ -16894,7 +16907,8 @@ def progress_measure_phase(phase, materials, today):
     else:
         pct = 0
     phase["pct"], phase["mode"] = pct, mode
-    phase["facts"] = ", ".join(facts) or ("" if mode == "manual" else "Nothing added yet")
+    nothing = {"tasks": "No tasks in this phase yet", "installed": "No materials in this phase yet", "received": "No materials yet"}
+    phase["facts"] = ", ".join(facts) or ("" if mode == "manual" else nothing.get(mode, "Nothing added yet"))
     done_ids = {m["id"] for m in mats_done}
     phase["open_mats"] = [m for m in mats if m["id"] not in done_ids] if use_mats else []
     if not use_tasks:
@@ -17016,6 +17030,7 @@ def compute_project_progress(conn, project):
         "links": [{"name": names[k], "phase_id": pid, "count": sum(1 for m in materials if m["phase"].lower() == k)}
                   for k, pid in sorted(links.items())],
         "no_phase_count": sum(1 for m in materials if not m["phase"]),
+        "not_shown": [names[k] for k, pid in sorted(links.items()) if not pid or by_id[pid].get("hidden")],
         "material_total": len(materials),
         "updated": f"{progress_day_year(today)} at {local_now().strftime('%I:%M %p').lstrip('0')}",
     }

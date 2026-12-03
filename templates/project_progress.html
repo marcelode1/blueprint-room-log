@@ -162,13 +162,22 @@
 {% endif %}
 {% endif %}
 
+{% if team and progress.phases and (progress.no_phase_count or progress.not_shown) %}
+<div class="pgMissing noPrint">
+    <strong>Not counted in the bars</strong>
+    {% if progress.no_phase_count %}<span>{{ progress.no_phase_count }} of {{ progress.material_total }} materials have no phase. <a href="{{ url_for('project_materials', project_id=project.id) }}">Choose their phase</a></span>{% endif %}
+    {% if progress.not_shown %}<span>Materials in {{ progress.not_shown|join(', ') }}: that bar is hidden.{% if is_main_admin() %} Turn it on in Set Up Phases.{% endif %}</span>{% endif %}
+</div>
+{% endif %}
 {% include "_progress_board.html" %}
+<script>window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});</script>
 
 <style>
 .pgHead{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;max-width:1180px;margin:0 auto 14px}
 .pgHead h2{margin:0;font-size:26px;line-height:1.2;overflow-wrap:anywhere}.pgHead p{margin:2px 0 0;color:#475569}
 .pgHeadBtns{display:flex;gap:8px;flex-wrap:wrap}.pgHeadBtns button{margin:0;width:auto}
 .pgPanel{max-width:1180px;margin:0 auto 14px}
+.pgMissing{max-width:1180px;margin:0 auto 14px;box-sizing:border-box;background:#fffbeb;border:1px solid #fcd34d;border-radius:10px;padding:10px 14px;display:flex;flex-wrap:wrap;gap:4px 18px}
 .pgSub{margin:20px 0 6px;font-size:15px}
 .pgSpread{display:flex;gap:12px;flex-wrap:wrap;align-items:end;background:#f1f5f9;border-radius:10px;padding:12px 14px;margin:10px 0 14px}
 .pgSpread input{width:auto;margin:0}.pgSpread button{margin:0;width:auto}.pgSpread label{margin:0 0 3px}
