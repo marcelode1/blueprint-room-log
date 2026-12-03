@@ -67,6 +67,10 @@
                 <option value="{{ url_for('mobile_room', room_id=r.id) }}">{{ r.name }}</option>
             {% endfor %}
         </select>
+        <script>
+        // Coming back from a room, the list starts over so the same room opens again.
+        window.addEventListener("pageshow",()=>{document.getElementById("mobileProjectRoomSelect").value="";});
+        </script>
     </div>
     {% else %}
         <p>No rooms created yet.</p>

@@ -190,7 +190,7 @@ if(mRoomTabButtons.length){
     const wanted=params.get("tab")||remembered||"timeline";
     if(!showMobileRoomTab(wanted,false))showMobileRoomTab("timeline",false);
 }
-const mobileRoomSwitchSelect=document.getElementById("mobileRoomSwitchSelect");if(mobileRoomSwitchSelect){mobileRoomSwitchSelect.addEventListener("change",()=>{if(mobileRoomSwitchSelect.value)window.location.href=mobileRoomSwitchSelect.value})}
+const mobileRoomSwitchSelect=document.getElementById("mobileRoomSwitchSelect");if(mobileRoomSwitchSelect){window.addEventListener("pageshow",()=>{Array.from(mobileRoomSwitchSelect.options).forEach(o=>{o.selected=o.defaultSelected})});mobileRoomSwitchSelect.addEventListener("change",()=>{if(mobileRoomSwitchSelect.value)window.location.href=mobileRoomSwitchSelect.value})}
 document.addEventListener("click",event=>{
     const addButton=event.target.closest(".addCompletionBlock");
     if(addButton){

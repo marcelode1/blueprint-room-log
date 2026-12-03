@@ -20,7 +20,7 @@
 <script>
 (function(){
     const ROW=36,LINES=10;
-    let panel=null,input=null,list=null,select=null,rows=[],active=-1,openedAt=0,natural=0;
+    let panel=null,input=null,list=null,select=null,rows=[],active=-1,openedAt=0,natural=0,byTouch=false;
     const plain=t=>(t||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/\s+/g," ").trim();
 
     function usable(target){
@@ -100,8 +100,17 @@
         if(!select.isConnected||!select.getClientRects().length){close();return;}
         const r=select.getBoundingClientRect(),vv=window.visualViewport;
         const top0=vv?vv.offsetTop:0,h=vv?vv.height:window.innerHeight,w=document.documentElement.clientWidth;
-        if(r.bottom<top0-4||r.top>top0+h+4){close();return;}
         const want=54+ROW*LINES+2;
+        // On a phone the keyboard can push the dropdown off the screen. The
+        // list then moves to the top instead of closing under the finger.
+        if(byTouch&&(r.top<top0||r.bottom>top0+h||Math.max(top0+h-r.bottom,r.top-top0)<250)){
+            panel.style.bottom="";panel.style.top=(top0+8)+"px";
+            panel.style.maxHeight=Math.max(120,Math.min(want,h-16))+"px";
+            panel.style.width=Math.min(Math.max(r.width,260,natural),w-16)+"px";
+            panel.style.left=Math.max(8,Math.min(r.left,w-panel.offsetWidth-8))+"px";
+            return;
+        }
+        if(r.bottom<top0-4||r.top>top0+h+4){close();return;}
         const below=top0+h-r.bottom-10,above=r.top-top0-10;
         const up=below<Math.min(want,240)&&above>below;
         const max=Math.max(150,Math.min(want,up?above:below));
@@ -131,7 +140,7 @@
     }
     function open(s,first,touch){
         close();
-        select=s;openedAt=Date.now();
+        select=s;openedAt=Date.now();byTouch=touch;
         panel=document.createElement("div");
         panel.className="ssPanel";
         input=document.createElement("input");
@@ -172,8 +181,8 @@
         panel.style.width="max-content";
         natural=Math.min(520,Math.ceil(panel.getBoundingClientRect().width)+20);
         place();mark(true);
-        // On a phone the keyboard would cover a short list, so it waits for a tap.
-        if(!touch||rows.length>LINES)input.focus({preventScroll:true});
+        // On a phone the keyboard waits until the empty line is tapped.
+        if(!touch)input.focus({preventScroll:true});
     }
 
     document.addEventListener("mousedown",e=>{
