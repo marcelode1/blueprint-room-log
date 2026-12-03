@@ -1287,6 +1287,35 @@ document.addEventListener("scroll",event=>{
     if(combo)positionSuggestFloat(combo.input);
 },true);
 window.addEventListener("resize",()=>{if(combo)positionSuggestFloat(combo.input);});
+
+// Text boxes stay open to the full text on a computer. The browser does it on its
+// own (field-sizing in the styles below); this is for browsers that cannot yet.
+if(!(window.CSS&&CSS.supports("field-sizing","content"))){
+    const wide=window.matchMedia("(min-width:901px)");
+    let queued=false;
+    const openTextBoxes=()=>{
+        queued=false;
+        const boxes=[...document.querySelectorAll("#invoiceForm textarea")];
+        boxes.forEach(box=>{box.style.height=wide.matches?"0px":"";});
+        if(!wide.matches)return;
+        const heights=boxes.map(box=>box.scrollHeight+box.offsetHeight-box.clientHeight);
+        boxes.forEach((box,i)=>{box.style.height=heights[i]+"px";});
+    };
+    const soon=()=>{
+        if(queued)return;
+        queued=true;
+        requestAnimationFrame(()=>{
+            const grid=document.querySelector(".invoiceGridWrap"),top=grid?grid.scrollTop:0,x=window.scrollX,y=window.scrollY;
+            openTextBoxes();
+            if(grid)grid.scrollTop=top;
+            window.scrollTo(x,y);
+        });
+    };
+    ["input","change","click","focusout","mouseup"].forEach(name=>document.addEventListener(name,soon));
+    window.addEventListener("resize",soon);
+    new MutationObserver(soon).observe(invoiceLines,{childList:true});
+    soon();
+}
 </script>
 
 <style>
@@ -1312,6 +1341,7 @@ window.addEventListener("resize",()=>{if(combo)positionSuggestFloat(combo.input)
 @media(min-width:901px){main:has(#invoiceForm){max-width:none;padding:10px 12px 18px}body.proTestTheme main:has(#invoiceForm){padding:10px 12px 18px}.invoiceHeaderActions{margin-bottom:2px}.invoiceTopTextFields{gap:8px;margin:4px 0 6px}.invoiceTopTextFields textarea{min-height:58px}.invoiceLinePanel{margin:8px 0}.invoiceLineToolbar{padding:4px 8px}.invoiceLineToolbar button{min-height:26px;padding:4px 9px;margin:0}.invoiceGridWrap{height:calc(100vh - 188px);min-height:660px;max-height:none}.invoiceGridTable{min-width:1470px}.invoiceGridTable th,.invoiceGridTable td{padding:2px 3px}.invoiceGridTable th{font-size:11px}.invoiceGridTable input,.invoiceGridTable select,.invoiceGridTable textarea{min-height:24px;padding:2px 5px;font-size:12px}.invoiceGridTable textarea{min-height:24px;line-height:1.15}.invoiceGridTable th:nth-child(3),.invoiceGridTable td:nth-child(3){width:310px}.invoiceGridTable th:nth-child(4),.invoiceGridTable td:nth-child(4){width:390px}.invoiceGridTable th:nth-child(5),.invoiceGridTable td:nth-child(5){width:210px;min-width:180px}.invoiceGridTable .lineLocation{min-width:180px;max-width:360px}.invoiceGridTable th:nth-child(6),.invoiceGridTable td:nth-child(6),.invoiceGridTable th:nth-child(8),.invoiceGridTable td:nth-child(8){width:130px}.invoiceGridTable th:nth-child(7),.invoiceGridTable td:nth-child(7){width:88px}.invoiceGridTable .removeInvoiceLine,.invoiceGridTable .insertInvoiceLine{min-height:20px!important;padding:2px 4px!important;font-size:10px!important}.invoiceLiveTotals{margin:6px 10px 6px auto;padding:7px 10px;font-size:13px}.invoiceLiveTotals p{margin:2px 0}.invoiceLiveBalance{padding-top:5px;font-size:18px}}
 @media(max-width:900px){.invoiceLinePanel{position:static}.invoiceTopTextFields{grid-template-columns:1fr}.invoiceGridWrap{max-height:none}.invoiceGridTable{min-width:1050px}.invoiceLineToolbar{align-items:stretch;flex-direction:column}}
 .lineItemSelect{display:none!important}
+@media(min-width:901px){ #invoiceForm .lineCombo textarea,#invoiceForm .invoiceTopTextFields textarea{field-sizing:content;resize:none;overflow:hidden;height:auto;max-height:none;display:block;overflow-wrap:anywhere}#invoiceForm .invoiceTopTextFields textarea{min-height:76px}}
 .lineCombo{position:relative}
 .lineCombo .lineItemSearch{width:100%;font-family:inherit;resize:vertical;overflow-wrap:anywhere}
 .lineSuggest{position:absolute;top:100%;left:0;min-width:100%;max-width:360px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 14px 34px rgba(15,23,42,.22);z-index:40;max-height:240px;overflow-y:auto;margin-top:2px}
