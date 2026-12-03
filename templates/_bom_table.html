@@ -9,9 +9,8 @@
 {% set pickup_list_ids = [] %}
 {% for g in pickup_groups|default([]) %}{% for c in g.rows %}{% set _ = pickup_list_ids.append(c.id) %}{% endfor %}{% endfor %}
 {% set po_cart_item_ids = po_cart|default([])|map(attribute='inventory_item_id')|list %}
-{% set phase_items = bom_items %}
+{% set phase_choices = material_phase_options(project.id) %}
 {% include "_phase_filter.html" %}
-{% set phase_choices = material_phase_options(bom_items|map(attribute='phase')|list) %}
 <div class="inventoryWrap">
     <table class="inventoryTable bomTable {{ bom_table_class|default('') }}">
         <thead>
@@ -35,7 +34,7 @@
                 <td>{{ item.quantity }}</td>
                 <td>{{ item.item_model or '-' }}</td>
                 <td>{{ item.brand or '-' }}</td>
-                <td>{{ item.phase or '-' }}</td>
+                <td>{% include "_phase_select.html" %}</td>
                 <td><span class="statusBadge">{{ inventory_status_label(item.status) }}</span>{% if item.used_by_name %}<br><span class="muted">By {{ item.used_by_name }}</span>{% endif %}</td>
                 <td>
                     {# Where it is follows what has happened to it: until it is in
@@ -98,7 +97,7 @@
                 {% endif %}
             </tr>
             {% if can_edit %}
-            <tr class="bomEditRow" id="{{ prefix }}{{ item.id }}" data-phase-row="{{ item.phase or '' }}" hidden>
+            <tr class="bomEditRow" id="{{ prefix }}{{ item.id }}" hidden>
                 <td colspan="{{ span }}">
                     <form method="post" action="{{ url_for('edit_inventory_item', item_id=item.id) }}" class="bomEditForm">
                         <input type="hidden" name="next" value="{{ request.full_path }}">
@@ -114,13 +113,6 @@
                                     <option value="">Project general</option>
                                     {% for r in rooms %}
                                         <option value="{{ r.id }}" {% if item.room_id == r.id %}selected{% endif %}>{{ r.name }}</option>
-                                    {% endfor %}
-                                </select></div>
-                            <div><label>Phase</label>
-                                <select name="phase">
-                                    <option value="">Unassigned</option>
-                                    {% for p in phase_choices %}
-                                        <option value="{{ p }}" {% if item.phase == p %}selected{% endif %}>{{ p }}</option>
                                     {% endfor %}
                                 </select></div>
                             <div><label>Condition</label>

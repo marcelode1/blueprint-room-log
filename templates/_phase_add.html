@@ -1,0 +1,64 @@
+{# Create a new phase, and the script behind every Phase dropdown. Once per page. #}
+{% if can_edit_inventory() %}
+<div class="cartAddOverlay" id="phaseAddOverlay" hidden>
+    <div class="cartAddModal">
+        <h3 style="margin-top:0">Create a New Phase</h3>
+        <p class="muted" style="margin-top:0">It is put on this material and stays in the Phase list for every project.</p>
+        <form method="post" action="{{ url_for('add_material_phase') }}">
+            <input type="hidden" name="next" value="{{ request.full_path }}">
+            <input type="hidden" name="inventory_item_id" id="phaseAddItemId">
+            <label>Name of the phase</label>
+            <input name="phase_name" id="phaseAddName" maxlength="60" placeholder="e.g. Programming, Punch List" required>
+            <div style="display:flex;gap:10px;margin-top:12px">
+                <button type="submit" style="flex:1;margin:0">Create Phase</button>
+                <button type="button" class="btn-secondary" id="phaseAddCancelBtn" style="flex:0 0 auto;margin:0">Cancel</button>
+            </div>
+        </form>
+    </div>
+</div>
+<script>
+(function(){
+    const overlay = document.getElementById("phaseAddOverlay");
+    function close(){ overlay.hidden = true; document.body.style.overflow = ""; }
+    document.getElementById("phaseAddCancelBtn").addEventListener("click", close);
+    overlay.addEventListener("click", e => { if (e.target === overlay) close(); });
+    document.querySelectorAll(".phaseSelect").forEach(select => {
+        select.addEventListener("change", async () => {
+            const before = select.dataset.currentPhase || "";
+            const back = () => {
+                const same = [...select.options].find(o => o.value.toLowerCase() === before.toLowerCase());
+                select.value = same ? same.value : "";
+            };
+            if (select.value === "__add_phase__") {
+                back();
+                document.getElementById("phaseAddItemId").value = select.dataset.itemId;
+                const box = document.getElementById("phaseAddName");
+                box.value = "";
+                overlay.hidden = false;
+                document.body.style.overflow = "hidden";
+                box.focus();
+                return;
+            }
+            // saved without reloading, so a long list keeps its place
+            const wanted = select.value;
+            select.disabled = true;
+            try {
+                const body = new FormData();
+                body.append("phase", wanted);
+                const reply = await fetch(select.dataset.saveUrl, {method: "POST", body: body, headers: {"X-Requested-With": "fetch"}});
+                const result = await reply.json();
+                if (!reply.ok || !result.ok) throw new Error(result.error || "");
+                select.dataset.currentPhase = result.phase;
+                const row = select.closest("[data-phase-row]");
+                if (row) row.dataset.phaseRow = result.phase;
+                document.dispatchEvent(new Event("phasechanged"));
+            } catch (e) {
+                back();
+                alert(e.message && !/JSON|fetch/i.test(e.message) ? e.message : "The phase was not saved. Check your connection and try again.");
+            }
+            select.disabled = false;
+        });
+    });
+})();
+</script>
+{% endif %}

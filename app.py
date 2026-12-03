@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-03 V6"
+APP_BUILD = "2026-12-03 V7"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -1305,6 +1305,9 @@ def init_db():
         "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS phase TEXT",
         # earlier imports kept the phase as text inside the location detail
         "UPDATE inventory_items SET phase = trim(split_part(split_part(location_detail, 'Phase: ', 2), ';', 1)) WHERE phase IS NULL AND dtools_cloud_source_id = 'dtools_cloud' AND strpos(location_detail, 'Phase: ') > 0 AND trim(split_part(split_part(location_detail, 'Phase: ', 2), ';', 1)) <> ''",
+        # it has its own field now, so the old copy of it in the text would only go stale
+        "UPDATE inventory_items SET location_detail = trim(both '; ' from regexp_replace(location_detail, '(^|; )Phase: [^;]*', '')) WHERE phase IS NOT NULL AND dtools_cloud_source_id = 'dtools_cloud' AND strpos(location_detail, 'Phase: ') > 0",
+        "CREATE TABLE IF NOT EXISTS material_phases (id SERIAL PRIMARY KEY, name TEXT NOT NULL, created_by INTEGER, created_at TEXT)",
         "CREATE TABLE IF NOT EXISTS part_catalog (id SERIAL PRIMARY KEY, item_name TEXT NOT NULL, item_model TEXT, part_number TEXT, brand TEXT, category TEXT, description TEXT, unit_price DOUBLE PRECISION, unit_cost DOUBLE PRECISION, taxable BOOLEAN, item_type TEXT NOT NULL DEFAULT 'part', is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TEXT NOT NULL, updated_at TEXT)",
         "ALTER TABLE part_catalog ADD COLUMN IF NOT EXISTS part_number TEXT",
         "ALTER TABLE part_catalog ADD COLUMN IF NOT EXISTS unit_cost DOUBLE PRECISION",
@@ -4290,17 +4293,57 @@ INVENTORY_STATUS_LOCATION = {
 }
 
 
-# The phases D-Tools starts with, in the order the work happens.
-MATERIAL_PHASES = ["Material Ordering", "Rough-In", "Trim", "Finish"]
+# The phases D-Tools starts with.
+MATERIAL_PHASES = ["Rough-In", "Trim", "Finish", "Material Ordering"]
 
 
-def material_phase_options(extra=()):
-    """The usual phases, then any others already used in this list."""
-    known = {p.lower() for p in MATERIAL_PHASES}
-    others = {(p or "").strip() for p in extra}
-    others = sorted((p for p in others if p and p.lower() not in known), key=str.lower)
-    used = {(p or "").strip().lower(): (p or "").strip() for p in extra}
-    return [used.get(p.lower(), p) for p in MATERIAL_PHASES] + others
+def ensure_material_phase_table(conn):
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS material_phases (id SERIAL PRIMARY KEY, name TEXT NOT NULL, created_by INTEGER, created_at TEXT)"
+    )
+
+
+def material_phase_options(project_id=None, conn=None):
+    """Phases to choose from: the usual ones, the ones made here, then any other
+    that came with this project from D-Tools. Looked up once per request."""
+    cache = None
+    if has_request_context():
+        cache = g.__dict__.setdefault("_material_phases", {})
+        if project_id in cache:
+            return cache[project_id]
+    options = list(MATERIAL_PHASES)
+    owned = None
+    try:
+        if conn is None:
+            owned = conn = db()
+        ensure_material_phase_table(conn)
+        names = [r["name"] for r in conn.execute("SELECT name FROM material_phases ORDER BY lower(name)").fetchall()]
+        if project_id:
+            names += [r["phase"] for r in conn.execute(
+                "SELECT DISTINCT phase FROM inventory_items WHERE project_id = %s AND COALESCE(phase, '') <> '' ORDER BY phase",
+                (project_id,)
+            ).fetchall()]
+        seen = {p.lower() for p in options}
+        for name in names:
+            name = (name or "").strip()
+            if name and name.lower() not in seen:
+                seen.add(name.lower())
+                options.append(name)
+        if owned is not None:
+            owned.commit()
+    except Exception as e:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        print("Material phase list failed:", e)
+    finally:
+        if owned is not None:
+            owned.close()
+    if cache is not None:
+        cache[project_id] = options
+    return options
 
 
 def inventory_fixed_location(status):
@@ -6063,7 +6106,7 @@ def import_dtools_materials(conn, project_id, external_ref, payload):
         detail_parts = []
         if is_client_supplied:
             detail_parts.append("Action: Client Supplied")
-        for label, key in [("Location", "location"), ("System", "system"), ("Phase", "phase"), ("Category", "category")]:
+        for label, key in [("Location", "location"), ("System", "system"), ("Category", "category")]:
             if material.get(key):
                 detail_parts.append(f"{label}: {material[key]}")
         location_detail = "; ".join(detail_parts) or "Imported from D-Tools Cloud"
@@ -14959,6 +15002,79 @@ def update_inventory_location(item_id):
     return redirect(safe_next_url("inventory"))
 
 
+@app.route("/inventory/<int:item_id>/phase", methods=["POST"])
+@login_required
+def update_inventory_phase(item_id):
+    """The Phase dropdown on a material. Answers the page without reloading it."""
+    if not can_edit_inventory():
+        return jsonify({"ok": False, "error": "You do not have permission to update inventory."}), 403
+    wanted = " ".join((request.form.get("phase") or "").split())
+    conn = db()
+    try:
+        item = conn.execute("SELECT * FROM inventory_items WHERE id = %s", (item_id,)).fetchone()
+        if not item:
+            return jsonify({"ok": False, "error": "Inventory item not found."}), 404
+        if not inventory_item_access_allowed(conn, item):
+            return jsonify({"ok": False, "error": "You do not have access to that inventory item."}), 403
+        phase = ""
+        if wanted:
+            choices = {p.lower(): p for p in material_phase_options(item.get("project_id"), conn)}
+            phase = choices.get(wanted.lower())
+            if not phase:
+                return jsonify({"ok": False, "error": "That phase is not on the list."}), 400
+        conn.execute(
+            "UPDATE inventory_items SET phase = %s, updated_at = %s WHERE id = %s",
+            (phase, utc_now_iso(), item_id)
+        )
+        conn.commit()
+        return jsonify({"ok": True, "phase": phase})
+    finally:
+        conn.close()
+
+
+@app.route("/inventory/phase/new", methods=["POST"])
+@login_required
+def add_material_phase():
+    """Create a new phase from a material's Phase dropdown, and use it there."""
+    if not can_edit_inventory():
+        flash("You do not have permission to update inventory.")
+        return redirect(safe_next_url("inventory"))
+    name = " ".join((request.form.get("phase_name") or "").split())[:60]
+    if not name or name.lower() == "unassigned" or name.startswith("__"):
+        flash("Type the name of the phase first.")
+        return redirect(safe_next_url("inventory"))
+    conn = db()
+    try:
+        item_id = optional_int(request.form.get("inventory_item_id"))
+        item = conn.execute("SELECT * FROM inventory_items WHERE id = %s", (item_id,)).fetchone() if item_id else None
+        if item and not inventory_item_access_allowed(conn, item):
+            item = None
+        everywhere = {p.lower(): p for p in material_phase_options(None, conn)}
+        here = {p.lower(): p for p in material_phase_options(item.get("project_id") if item else None, conn)}
+        name = here.get(name.lower()) or name
+        if name.lower() not in everywhere:
+            conn.execute(
+                "INSERT INTO material_phases (name, created_by, created_at) VALUES (%s, %s, %s)",
+                (name, session.get("user_id"), utc_now_iso())
+            )
+            flash(f"Phase {name} created.")
+        else:
+            flash(f"{name} is already on the list.")
+        if item:
+            conn.execute(
+                "UPDATE inventory_items SET phase = %s, updated_at = %s WHERE id = %s",
+                (name, utc_now_iso(), item_id)
+            )
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        print("Adding a material phase failed:", e)
+        flash("That phase could not be created.")
+    finally:
+        conn.close()
+    return redirect(safe_next_url("inventory"))
+
+
 @app.route("/inventory/location/new", methods=["POST"])
 @login_required
 def add_inventory_location():
@@ -15055,11 +15171,6 @@ def edit_inventory_item(item_id):
     item_model = (request.form.get("item_model") or "").strip()
     brand = (request.form.get("brand") or "").strip()
     note = (request.form.get("used_note") or "").strip()
-    phase = item.get("phase")
-    if "phase" in request.form:
-        chosen_phase = (request.form.get("phase") or "").strip()[:120]
-        if chosen_phase != (phase or ""):
-            phase = chosen_phase
     # Anything typed on a BOM line belongs in Items & Catalog as well, the same
     # way invoice and proposal lines do, so the next job can reuse it.
     catalog_id = item.get("part_catalog_id")
@@ -15073,12 +15184,12 @@ def edit_inventory_item(item_id):
         """
         UPDATE inventory_items
         SET item_name = %s, item_model = %s, brand = %s, quantity = %s,
-            item_condition = %s, room_id = %s, used_note = %s, phase = %s,
+            item_condition = %s, room_id = %s, used_note = %s,
             part_catalog_id = %s, updated_at = %s
         WHERE id = %s
         """,
         (
-            item_name, item_model, brand, quantity, condition, room_id, note, phase,
+            item_name, item_model, brand, quantity, condition, room_id, note,
             catalog_id, utc_now_iso(), item_id,
         )
     )

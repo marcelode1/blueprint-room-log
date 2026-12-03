@@ -45,13 +45,15 @@
 
 <div class="card">
     <h3>Items</h3>
-    {% set phase_items = materials %}
+    {% set phase_choices = material_phase_options(project.id) %}
     {% include "_phase_filter.html" %}
     {% for m in materials %}
         <div class="card inventoryCard inventory-{{ m.status }}" data-phase-row="{{ m.phase or '' }}">
             <strong>{{ m.item_name }}</strong>
             <p><strong>Date:</strong> {{ m.item_date }}<br><strong>Qty:</strong> {{ m.quantity }}</p>
-            <p><strong>Model #:</strong> {{ m.item_model or '-' }}<br><strong>Brand:</strong> {{ m.brand or '-' }}{% if m.phase %}<br><strong>Phase:</strong> {{ m.phase }}{% endif %}</p>
+            <p><strong>Model #:</strong> {{ m.item_model or '-' }}<br><strong>Brand:</strong> {{ m.brand or '-' }}</p>
+            {% set item = m %}
+            <div><label>Phase</label> {% include "_phase_select.html" %}</div>
             {% if m.supplier_name %}<p><strong>Supplier:</strong> {{ m.supplier_name }}{% if m.supplier_address %}<br><a target="_blank" href="{{ maps_directions_url(m.supplier_address) }}">Open Supplier Route</a>{% endif %}</p>{% endif %}
             <p><strong>Condition:</strong> {{ inventory_condition_label(m.item_condition) }}</p>
             {% set fixed_location = inventory_fixed_location(m.status) %}
@@ -103,8 +105,10 @@
 <style>
 .inventoryCard{border-left:8px solid #16a34a}.inventoryCard.inventory-needs_purchase{border-left-color:#f59e0b;background:#fffbeb}.inventoryCard.inventory-used{border-left-color:#dc2626;background:#fef2f2}.inventoryCard.inventory-available{background:#f0fdf4}.inventoryCard.inventory-picked_up{border-left-color:#2563eb;background:#dbeafe}.inventoryCard.inventory-ordered{border-left-color:#4f46e5;background:#eef2ff}.inventoryCard.inventory-purchased_waiting_arrival{border-left-color:#0284c7;background:#e0f2fe}.inventoryCard.inventory-unavailable{border-left-color:#64748b;background:#f1f5f9}.inventoryCard.inventory-backordered{border-left-color:#d97706;background:#fef3c7}
 .statusBadge{display:inline-block;padding:6px 10px;border-radius:999px;background:#16a34a;color:white;font-weight:800}.inventory-used .statusBadge{background:#dc2626}.inventory-needs_purchase .statusBadge{background:#f59e0b}.inventory-picked_up .statusBadge{background:#2563eb}.inventory-ordered .statusBadge{background:#4f46e5}.inventory-purchased_waiting_arrival .statusBadge{background:#0284c7}.inventory-unavailable .statusBadge{background:#64748b}.inventory-backordered .statusBadge{background:#d97706}.inventory-client_supplied .statusBadge{background:#7c3aed}.inventory-delivered_to_customer .statusBadge{background:#0d9488}
+.cartAddOverlay{position:fixed;inset:0;z-index:2100;background:rgba(15,23,42,.58);display:flex;align-items:flex-start;justify-content:center;padding:24px 14px;overflow:auto}.cartAddOverlay[hidden]{display:none!important}.cartAddModal{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:12px;max-width:460px;width:100%;padding:18px;margin-top:40px}.cartAddModal button{flex:1 1 0!important;width:auto!important;min-width:0}
 .inventoryPic{max-width:100%;border-radius:10px;border:1px solid var(--border);margin-top:8px}
 .inventoryCheck{display:flex;gap:8px;align-items:center;border:1px solid var(--border);border-radius:8px;padding:10px;margin:8px 0;font-weight:800}.inventoryCheck input{width:auto;min-height:auto}
 </style>
+{% include "_phase_add.html" %}
 {% include "_part_catalog_autocomplete.html" %}
 {% endblock %}

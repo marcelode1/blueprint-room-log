@@ -8,7 +8,7 @@
 {% set po_cart_item_ids = po_cart|map(attribute='inventory_item_id')|list %}
 {% set pickup_list_ids = [] %}
 {% for g in pickup_groups %}{% for c in g.rows %}{% set _ = pickup_list_ids.append(c.id) %}{% endfor %}{% endfor %}
-{% set phase_items = room_inventory %}
+{% set phase_choices = material_phase_options(project.id) %}
 {% include "_phase_filter.html" %}
 {% for item in room_inventory %}
     {% set fixed_location = inventory_fixed_location(item.status) %}
@@ -16,7 +16,7 @@
         <strong class="mInvName">{{ item.item_name }}</strong>
         {% if item.brand or item.item_model %}<p class="muted">{{ item.brand or '' }} {{ item.item_model or '' }}</p>{% endif %}
         <p><strong>Qty:</strong> {{ '%g'|format(item.quantity or 0) }} &nbsp; <span class="statusBadge">{{ inventory_status_label(item.status) }}</span></p>
-        {% if item.phase %}<p><strong>Phase:</strong> {{ item.phase }}</p>{% endif %}
+        <div class="mInvPhase"><label>Phase</label> {% include "_phase_select.html" %}</div>
         {% if item.used_by_name %}<p class="muted">By {{ item.used_by_name }}</p>{% endif %}
         {% if item.used_note %}<p class="muted">{{ item.used_note }}</p>{% endif %}
 
@@ -86,5 +86,6 @@
 .mInvItem p{margin:6px 0 0}.mInvItem .muted{color:#475569}
 .mInvName{display:block;font-size:18px;line-height:1.25;word-break:break-word}
 .mInvItem form{margin:10px 0 0}.mInvItem label{margin:0 0 4px;color:#0f172a}.mInvItem select{margin:0;width:100%}
+.mInvPhase{margin-top:10px}
 .mInvItem .inTaskCartNote{margin:10px 6px 0 0}
 </style>

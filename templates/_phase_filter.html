@@ -1,18 +1,10 @@
-{# Show one D-Tools phase at a time. Put above any list whose rows carry
-   data-phase-row; nothing is shown until something in the list has a phase. #}
-{% set phase_names = [] %}
-{% set phase_blank = [] %}
-{% for i in phase_items %}
-    {% set p = (i.phase or '')|trim %}
-    {% if not p %}{% set _ = phase_blank.append(1) %}{% elif p not in phase_names %}{% set _ = phase_names.append(p) %}{% endif %}
-{% endfor %}
-{% if phase_names %}
+{# Show one phase at a time. Put above any list whose rows carry data-phase-row. #}
 <div class="phaseFilterBar">
-    <label>Phase</label>
-    <select class="phaseFilter" data-no-search="1">
+    <label>Show Phase</label>
+    <select class="phaseFilter">
         <option value="">All phases</option>
-        {% for p in material_phase_options(phase_names) if p in phase_names %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
-        {% if phase_blank %}<option value="__none__">Unassigned</option>{% endif %}
+        {% for p in phase_choices %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
+        <option value="__none__">Unassigned</option>
     </select>
     <span class="phaseFilterCount muted"></span>
 </div>
@@ -33,14 +25,16 @@
         let shown = 0, total = 0;
         document.querySelectorAll("[data-phase-row]").forEach(row => {
             const value = row.dataset.phaseRow.trim();
-            const hit = !select.value || (select.value === "__none__" ? !value : value === select.value);
+            const hit = !select.value || (select.value === "__none__" ? !value : value.toLowerCase() === select.value.toLowerCase());
             row.classList.toggle("phaseHidden", !hit);
-            if (row.classList.contains("bomEditRow")) return;
+            const below = row.nextElementSibling;
+            if (below && below.classList.contains("bomEditRow")) below.classList.toggle("phaseHidden", !hit);
             total += 1; if (hit) shown += 1;
         });
         count.textContent = select.value ? shown + " of " + total + " items" : "";
     }
     select.addEventListener("change", () => { try { sessionStorage.setItem(key, select.value); } catch (e) {} apply(); });
+    document.addEventListener("phasechanged", apply);
     function restore(){
         let saved = "";
         try { saved = sessionStorage.getItem(key) || ""; } catch (e) {}
@@ -51,4 +45,3 @@
     window.addEventListener("pageshow", restore);
 })();
 </script>
-{% endif %}
