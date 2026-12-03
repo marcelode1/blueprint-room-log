@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+{% if not (result and result.get('merge_prompt')) %}
 <div class="card">
     <h2>D-Tools Import</h2>
     <p class="muted">Enter a D-Tools Project ID and press one button to create the ProjectONus project, rooms, catalog items, and Needs Purchase inventory.</p>
@@ -21,9 +22,9 @@
     </div>
     {% endif %}
     <form method="post" class="dtoolsQuickForm">
-        <input type="hidden" id="dtoolsQuickKind" name="dtools_kind" value="">
+        <input type="hidden" id="dtoolsQuickKind" name="dtools_kind" value="{{ form_values.dtools_kind }}">
         {# the name shown in the search list wins, so what you picked is what you get #}
-        <input type="hidden" id="dtoolsQuickName" name="dtools_picked_name" value="">
+        <input type="hidden" id="dtoolsQuickName" name="dtools_picked_name" value="{{ form_values.dtools_picked_name }}">
         <input id="dtoolsQuickId" name="dtools_project_id" value="{{ form_values.dtools_project_id }}" placeholder="D-Tools Project GUID e.g. 75E98168-77FF-40C9-A8E5-4F0116C943E6" required autofocus>
         <button type="submit" name="action" value="create_project">Import from D-Tools</button>
     </form>
@@ -98,31 +99,100 @@
     </details>
 </div>
 
+{% endif %}
 {% if result and result.get('merge_prompt') %}
 {% set mp = result.merge_prompt %}
-<div class="card" style="border-left:4px solid #f59e0b;background:#fffbeb">
-    <h3>We found a project with similar information</h3>
-    <p>An existing ProjectONus project looks like the same job (matched on <strong>{{ mp.match_type }}</strong>):</p>
-    <p style="font-size:17px"><strong>{{ mp.project_name }}</strong>{% if mp.customer_name %} &mdash; {{ mp.customer_name }}{% endif %}</p>
-    <p class="muted">Do you want to <strong>merge</strong> this D-Tools import into it? Nothing already in that project will be deleted or changed, and items already imported won't be duplicated. Or create it as a brand-new project instead.</p>
-    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
-        <form method="post" style="margin:0">
-            <input type="hidden" name="action" value="create_project">
-            <input type="hidden" name="dtools_project_id" value="{{ mp.dtools_project_id }}">
-            <input type="hidden" name="dtools_kind" value="{{ mp.dtools_kind }}">
-            <input type="hidden" name="merge_decision" value="merge">
-            <input type="hidden" name="merge_target_id" value="{{ mp.project_id }}">
-            <button type="submit">Merge into "{{ mp.project_name }}"</button>
-        </form>
-        <form method="post" style="margin:0">
-            <input type="hidden" name="action" value="create_project">
-            <input type="hidden" name="dtools_project_id" value="{{ mp.dtools_project_id }}">
-            <input type="hidden" name="dtools_kind" value="{{ mp.dtools_kind }}">
-            <input type="hidden" name="merge_decision" value="new">
-            <button type="submit" class="btn-secondary">Create as a new project</button>
-        </form>
+{% set linked = mp.choices|selectattr('match_type', 'equalto', 'linked')|list %}
+{% macro project_options(preselect) %}
+    <option value="">Choose a project</option>
+    {% if mp.choices %}<optgroup label="Looks related">
+        {% for p in mp.choices %}<option value="{{ p.id }}" {% if preselect and loop.first %}selected{% endif %}>{{ p.name }}{% if p.customer_name and p.customer_name != p.name %} ({{ p.customer_name }}){% endif %}</option>{% endfor %}
+    </optgroup>{% endif %}
+    {% set related = mp.choices|map(attribute='id')|list %}
+    <optgroup label="All other projects">
+        {% for p in mp.all_projects if p.id not in related %}<option value="{{ p.id }}">{{ p.name }}{% if p.customer_name and p.customer_name != p.name %} ({{ p.customer_name }}){% endif %}</option>{% endfor %}
+    </optgroup>
+{% endmacro %}
+<form method="post" class="card dtoolsChoice" id="dtoolsChoice">
+    <input type="hidden" name="action" value="create_project">
+    {% for key, value in form_values.items() if key != 'dtools_quote_id' %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    {% if mp.quotes|length < 2 %}<input type="hidden" name="dtools_quote_id" value="{{ form_values.dtools_quote_id }}">{% endif %}
+    <h3>What should we do with this D-Tools job? <a class="dtoolsStartOver" href="{{ url_for('dtools_import') }}">Start over</a></h3>
+    <p><strong>{{ result.project_info.project_name or mp.quote_name }}</strong>{% if result.project_info.customer_name %} &mdash; {{ result.project_info.customer_name }}{% endif %}</p>
+    {% if linked %}<p class="dtoolsChoiceNote">This job was imported before into {% for p in linked %}<a href="{{ url_for('project_materials', project_id=p.id) }}">{{ p.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}. You can still change your mind below.</p>{% endif %}
+
+    {% if mp.quotes|length > 1 %}
+    <fieldset class="dtoolsQuotes">
+        <legend>This job has {{ mp.quotes|length }} quotes. Which one?</legend>
+        {% for q in mp.quotes %}
+        <label><input type="radio" name="dtools_quote_id" value="{{ q.id }}" {% if q.id == form_values.dtools_quote_id %}checked{% endif %}>
+            <span><strong>{{ q.name }}</strong><small>{{ [q.number, q.state, q.date]|select|join(' · ') }}{% if q.price %} · ${{ '{:,.2f}'.format(q.price) }}{% endif %}</small></span></label>
+        {% endfor %}
+        <noscript><button type="submit" name="merge_decision" value="">Show this quote</button></noscript>
+    </fieldset>
+    {% endif %}
+
+    <details class="dtoolsChoiceItems" {% if result['items']|length <= 12 %}open{% endif %}>
+        <summary>{{ result.material_count }} material item(s){% if result.labor_count %} and {{ result.labor_count }} labor/service item(s){% endif %} found</summary>
+        <ul>{% for item in result['items'] %}<li>{{ item.quantity|round(2) if item.quantity % 1 else item.quantity|int }} &times; {{ item.brand }} {{ item.model }} {{ item.item_name if item.item_name != item.model }}{% if item.location %} <span class="muted">{{ item.location }}</span>{% endif %}{% if item.item_type == 'service' %} <span class="muted">(labor/service, not material)</span>{% endif %}</li>{% else %}<li>No material found in this quote.</li>{% endfor %}</ul>
+    </details>
+
+    <div class="dtoolsChoiceGrid">
+        <section class="dtoolsChoiceMain">
+            <h4>New project</h4>
+            <p class="muted">A separate project, even for the same customer.</p>
+            <label>Project name</label>
+            <input name="new_project_name" value="{{ mp.new_name }}" maxlength="200">
+            {% if mp.held %}
+            <label class="dtoolsMove"><input type="checkbox" name="move_items" value="1" checked>
+                <span>Move {{ mp.held|length }} item(s) already imported from this quote into the new project:
+                {% for row in mp.held[:8] %}<em>{{ row.item_model or row.item_name }} (now in {{ row.project_name }}){% if row.is_busy %}, stays there because it is on an order or a task{% endif %}</em>{% endfor %}{% if mp.held|length > 8 %}<em>and {{ mp.held|length - 8 }} more</em>{% endif %}</span></label>
+            {% endif %}
+            <button type="submit" name="merge_decision" value="new">Create new project</button>
+        </section>
+        <section>
+            <h4>Change order</h4>
+            <p class="muted">Extra work for a project still going. Nothing already there changes.</p>
+            <label>Add to</label>
+            <select name="change_order_target_id">{{ project_options(true) }}</select>
+            <label>Change order name</label>
+            <input name="change_order_name" value="{{ mp.quote_name or result.project_info.project_name }}" maxlength="120">
+            <button type="submit" name="merge_decision" value="change_order" class="btn-secondary">Add as change order</button>
+        </section>
+        <section>
+            <h4>Update a project</h4>
+            <p class="muted">The same job again. Adds only what is missing.</p>
+            <label>Update</label>
+            <select name="merge_target_id">{{ project_options(linked|length > 0) }}</select>
+            <button type="submit" name="merge_decision" value="merge" class="btn-secondary">Update project</button>
+        </section>
     </div>
-</div>
+</form>
+<style>
+.dtoolsChoice{border-left:4px solid var(--primary)}.dtoolsStartOver{font-size:14px;font-weight:400;margin-left:8px}
+.dtoolsChoiceNote{background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:8px 12px}
+.dtoolsQuotes{border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:10px 0}.dtoolsQuotes legend{font-weight:800}
+.dtoolsQuotes label{display:flex!important;gap:10px;align-items:flex-start;padding:6px 0;margin:0}.dtoolsQuotes input{width:auto!important;margin:3px 0 0!important}.dtoolsQuotes small{display:block;color:var(--muted)}
+.dtoolsChoiceItems{margin:10px 0 14px}.dtoolsChoiceItems summary{cursor:pointer;font-weight:800}.dtoolsChoiceItems ul{margin:8px 0 0;padding-left:20px}
+.dtoolsChoiceGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px}
+.dtoolsChoiceGrid section{border:1px solid var(--border);border-radius:10px;padding:14px;display:flex;flex-direction:column;min-width:0}.dtoolsChoiceMain{border-color:var(--primary)!important;border-width:2px!important}
+.dtoolsChoiceGrid h4{margin:0}.dtoolsChoiceGrid input:not([type=checkbox]),.dtoolsChoiceGrid select{width:100%;box-sizing:border-box}.dtoolsChoiceGrid button{margin-top:auto!important}
+.dtoolsChoiceGrid button{width:100%}.dtoolsMove{display:flex!important;gap:8px;align-items:flex-start;margin:4px 0 12px;font-weight:400}.dtoolsMove input{width:auto!important;margin:3px 0 0!important}.dtoolsMove em{display:block;font-style:normal;color:var(--muted);font-size:13px}
+</style>
+<script>
+(function(){
+    const f=document.getElementById("dtoolsChoice");let sent=false;
+    f.querySelectorAll("input[name=dtools_quote_id][type=radio]").forEach(r=>r.addEventListener("change",()=>{if(!sent){sent=true;f.submit();}}));
+    f.addEventListener("submit",e=>{
+        if(sent){e.preventDefault();return;}
+        const b=e.submitter,need=b&&{change_order:"change_order_target_id",merge:"merge_target_id"}[b.value];
+        if(need&&!f.elements[need].value){e.preventDefault();f.elements[need].focus();alert("Choose which project first.");return;}
+        sent=true;
+    });
+    f.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.name==="change_order_name")e.preventDefault();});
+    window.addEventListener("pageshow",()=>{sent=false;});
+})();
+</script>
 {% endif %}
 
 {% if result and not result.get('merge_prompt') %}
@@ -193,6 +263,7 @@
 </div>
 {% endif %}
 
+{% if not (result and result.get('merge_prompt')) %}
 <div class="card">
     <h3>Recent Import Logs</h3>
     <div class="dtoolsImportTableWrap">
@@ -229,6 +300,7 @@
         </table>
     </div>
 </div>
+{% endif %}
 
 <style>
 .dtoolsResult{border-left:4px solid var(--primary)}.dtoolsResult-error{border-left-color:var(--danger)}
@@ -280,6 +352,7 @@
             status.className="dtoolsSearchStatus err";status.textContent=err.message||"Search failed.";
         }finally{btn.disabled=false;}
     }
+    if(idInput)idInput.addEventListener("input",()=>{if(kindInput)kindInput.value="";if(nameInput)nameInput.value="";});
     btn.addEventListener("click",runSearch);
     input.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();runSearch();}});
     results.addEventListener("click",e=>{

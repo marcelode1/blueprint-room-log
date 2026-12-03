@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-03 V8"
+APP_BUILD = "2026-12-03 V9"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -1303,6 +1303,8 @@ def init_db():
         # The D-Tools phase (Rough-In, Trim...). Empty (NULL) means never set, so an
         # import may fill it; '' means someone chose Unassigned and it stays that way.
         "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS phase TEXT",
+        # which D-Tools quote a line came from (one job can have several)
+        "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS dtools_quote_id TEXT",
         # earlier imports kept the phase as text inside the location detail
         "UPDATE inventory_items SET phase = trim(split_part(split_part(location_detail, 'Phase: ', 2), ';', 1)) WHERE phase IS NULL AND dtools_cloud_source_id = 'dtools_cloud' AND strpos(location_detail, 'Phase: ') > 0 AND trim(split_part(split_part(location_detail, 'Phase: ', 2), ';', 1)) <> ''",
         # it has its own field now, so the old copy of it in the text would only go stale
@@ -5401,21 +5403,33 @@ def dtools_search_projects(search, page_size=25):
     return results
 
 
-def dtools_select_quote_id_for_opportunity(opportunity_guid):
-    """Pick the best quote for an opportunity: the one included in the total
-    (the accepted/active proposal), else an Accepted one, else the newest."""
+def dtools_opportunity_quotes(opportunity_guid):
+    """All quotes of an opportunity, the best one first: the one included in the
+    total (the accepted/active proposal), else an Accepted one, else the newest."""
     quotes = dtools_cloud_api_get("Quotes/GetQuotes", {"opportunityId": opportunity_guid})
     rows = quotes if isinstance(quotes, list) else dtools_collect_project_candidates(quotes)
     rows = [r for r in rows if isinstance(r, dict) and dtools_pick(r, ["id", "quoteId", "guid"])]
-    if not rows:
-        return None
     def score(r):
         included = 1 if r.get("isIncludedInTotal") else 0
         accepted = 1 if str(r.get("state") or r.get("systemState") or "").lower() == "accepted" else 0
         modified = str(r.get("modifiedDate") or r.get("createdDate") or "")
         return (included, accepted, modified)
-    best = sorted(rows, key=score, reverse=True)[0]
-    return dtools_pick(best, ["id", "quoteId", "guid"])
+    quotes = []
+    for row in sorted(rows, key=score, reverse=True):
+        quotes.append({
+            "id": dtools_pick(row, ["id", "quoteId", "guid"]),
+            "name": str(row.get("name") or "Quote"),
+            "number": str(row.get("number") or ""),
+            "state": str(row.get("state") or row.get("systemState") or ""),
+            "price": dtools_money(row.get("price")),
+            "date": str(row.get("modifiedDate") or row.get("createdDate") or "")[:10],
+        })
+    return quotes
+
+
+def dtools_select_quote_id_for_opportunity(opportunity_guid):
+    quotes = dtools_opportunity_quotes(opportunity_guid)
+    return quotes[0]["id"] if quotes else None
 
 
 def dtools_fetch_import_payload(kind, guid):
@@ -6044,7 +6058,7 @@ def match_dtools_room(room_lookup, location):
     return None
 
 
-def import_dtools_materials(conn, project_id, external_ref, payload):
+def import_dtools_materials(conn, project_id, external_ref, payload, change_order="", skip_rows=None):
     ensure_part_catalog_tables(conn)
     rooms = conn.execute("SELECT id, name FROM rooms WHERE project_id = %s", (project_id,)).fetchall()
     room_lookup = {normalize_lookup_key(room["name"]): room["id"] for room in rooms}
@@ -6057,6 +6071,8 @@ def import_dtools_materials(conn, project_id, external_ref, payload):
     rooms_created = 0
     client_supplied_count = 0
     phases_filled = 0
+    imported_names, skipped_names, service_names = [], [], []
+    quote_id = dtools_payload_quote_id(payload)
     now = utc_now_iso()
 
     # Create any D-Tools location that does not already exist as a room in this
@@ -6100,19 +6116,35 @@ def import_dtools_materials(conn, project_id, external_ref, payload):
             catalog_saved += 1
             if is_service:
                 services_saved += 1
+        shown_name = material["item_name"]
+        if material.get("model") and normalize_lookup_key(material["model"]) not in normalize_lookup_key(shown_name):
+            shown_name += f" ({material['model']})"
         if is_service:
+            service_names.append(shown_name)
             continue
-        exists = conn.execute(
+        if any(str(row.get("dtools_cloud_item_id") or "") == str(material["source_item_id"]) and dtools_same_product(material, row)
+               for row in skip_rows or []):
+            continue
+        exists = None
+        for row in conn.execute(
             """
-            SELECT id, phase FROM inventory_items
+            SELECT id, phase, item_name, item_model, dtools_quote_id FROM inventory_items
             WHERE project_id = %s
               AND dtools_cloud_project_ref = %s
               AND dtools_cloud_item_id = %s
+            ORDER BY id
             """,
             (project_id, external_ref, material["source_item_id"])
-        ).fetchone()
+        ).fetchall():
+            if not dtools_same_product(material, row):
+                continue  # same line number, another product: a line of another quote
+            if change_order and quote_id and row.get("dtools_quote_id") and row["dtools_quote_id"] != quote_id:
+                continue  # a change order adds to what the first quote brought
+            exists = row
+            break
         if exists:
             skipped += 1
+            skipped_names.append(shown_name)
             # already here: only a phase that was never set is filled in
             if material.get("phase") and exists.get("phase") is None:
                 conn.execute("UPDATE inventory_items SET phase = %s WHERE id = %s", (material["phase"][:120], exists["id"]))
@@ -6136,12 +6168,14 @@ def import_dtools_materials(conn, project_id, external_ref, payload):
         else:
             used_note = f"Imported from D-Tools Cloud source {external_ref}. Marked needs purchase."
             item_status = "needs_purchase"
+        if change_order:
+            used_note = f"Change order: {change_order}. " + used_note
 
         conn.execute(
             """
             INSERT INTO inventory_items
-            (item_date, quantity, item_name, item_model, brand, part_catalog_id, item_condition, location_type, location_detail, project_id, room_id, status, added_by, used_note, phase, dtools_cloud_source_id, dtools_cloud_item_id, dtools_cloud_project_ref, created_at, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            (item_date, quantity, item_name, item_model, brand, part_catalog_id, item_condition, location_type, location_detail, project_id, room_id, status, added_by, used_note, phase, dtools_cloud_source_id, dtools_cloud_item_id, dtools_cloud_project_ref, dtools_quote_id, created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 local_now().date().isoformat(),
@@ -6162,46 +6196,158 @@ def import_dtools_materials(conn, project_id, external_ref, payload):
                 "dtools_cloud",
                 material["source_item_id"],
                 external_ref,
+                quote_id or None,
                 now,
                 now
             )
         )
         imported += 1
+        imported_names.append(shown_name)
         if is_client_supplied:
             client_supplied_count += 1
 
+    # a project keeps the D-Tools job it started from, whatever is added to it later
     conn.execute(
-        "UPDATE projects SET dtools_cloud_project_ref = %s WHERE id = %s",
+        "UPDATE projects SET dtools_cloud_project_ref = %s WHERE id = %s AND COALESCE(dtools_cloud_project_ref, '') = ''",
         (external_ref, project_id)
     )
-    return {"found": len(materials), "imported": imported, "catalog_saved": catalog_saved, "services_saved": services_saved, "skipped": skipped, "unmatched_rooms": unmatched_rooms, "rooms_created": rooms_created, "client_supplied": client_supplied_count, "phases_filled": phases_filled}
+    return {"imported_names": imported_names, "skipped_names": skipped_names, "service_names": service_names, "found": len(materials), "imported": imported, "catalog_saved": catalog_saved, "services_saved": services_saved, "skipped": skipped, "unmatched_rooms": unmatched_rooms, "rooms_created": rooms_created, "client_supplied": client_supplied_count, "phases_filled": phases_filled}
 
 
-def find_matching_project(conn, project_info, external_ref):
-    """Find an existing ProjectONus project that matches an incoming D-Tools import.
-    Returns (project_row, match_type): 'linked' = same D-Tools project re-imported
-    (auto-merge), 'name'/'customer'/'address' = similar info (ask before merging)."""
-    if external_ref:
-        row = conn.execute(
-            "SELECT * FROM projects WHERE dtools_cloud_project_ref = %s ORDER BY id DESC LIMIT 1",
-            (external_ref,)
-        ).fetchone()
-        if row:
-            return row, "linked"
+def dtools_import_project_choices(conn, project_info, external_ref):
+    """Every project this D-Tools job could belong to, the likeliest first:
+    'linked' already holds this job, the others share a name, customer or address."""
     name = normalize_lookup_key(project_info.get("project_name"))
     cust = normalize_lookup_key(project_info.get("customer_name"))
     addr = normalize_lookup_key(project_info.get("address"))
-    for r in conn.execute("SELECT * FROM projects").fetchall():
-        if name and normalize_lookup_key(r.get("name")) == name:
-            return r, "name"
-        if cust and normalize_lookup_key(r.get("customer_name")) == cust:
-            return r, "customer"
-        if addr and normalize_lookup_key(r.get("customer_address")) == addr:
-            return r, "address"
-    return None, ""
+    holding = set()
+    if external_ref:
+        holding = {
+            row["project_id"] for row in conn.execute(
+                "SELECT DISTINCT project_id FROM inventory_items WHERE dtools_cloud_project_ref = %s AND project_id IS NOT NULL",
+                (external_ref,)
+            ).fetchall()
+        }
+    choices = []
+    for row in conn.execute("SELECT * FROM projects ORDER BY id DESC").fetchall():
+        if row["id"] in holding or (external_ref and row.get("dtools_cloud_project_ref") == external_ref):
+            match_type = "linked"
+        elif name and normalize_lookup_key(row.get("name")) == name:
+            match_type = "name"
+        elif cust and normalize_lookup_key(row.get("customer_name")) == cust:
+            match_type = "customer"
+        elif addr and normalize_lookup_key(row.get("customer_address")) == addr:
+            match_type = "address"
+        else:
+            continue
+        choices.append({"id": row["id"], "name": row.get("name") or "", "customer_name": row.get("customer_name") or "",
+                        "match_type": match_type, "same_ref": row.get("dtools_cloud_project_ref") == external_ref})
+    order = ["linked", "name", "customer", "address"]
+    choices.sort(key=lambda choice: order.index(choice["match_type"]))
+    return choices
 
 
-def create_project_from_dtools_preview(conn, project_info, locations, payload, external_ref, target_project_id=None):
+def dtools_payload_quote_id(payload):
+    return str(payload.get("id") or "") if isinstance(payload, dict) else ""
+
+
+def dtools_same_product(material, row):
+    """D-Tools numbers the lines of every quote from 1, so the number alone does
+    not prove that two lines are the same product."""
+    model = normalize_lookup_key(material.get("model"))
+    if model and normalize_lookup_key(row.get("item_model")):
+        return model == normalize_lookup_key(row.get("item_model"))
+    return normalize_lookup_key(material.get("item_name")) == normalize_lookup_key(row.get("item_name"))
+
+
+def dtools_items_in_other_projects(conn, external_ref, materials, quote_id="", project_id=None):
+    """Lines of this quote that an earlier import put into another project: the
+    latest one for each line, never a line known to be from a different quote."""
+    if not external_ref:
+        return []
+    rows = conn.execute(
+        """
+        SELECT inventory_items.*, projects.name AS project_name,
+               (inventory_items.po_id IS NOT NULL
+                OR EXISTS (SELECT 1 FROM task_materials WHERE task_materials.inventory_item_id = inventory_items.id)
+                OR EXISTS (SELECT 1 FROM task_supplier_items WHERE task_supplier_items.inventory_item_id = inventory_items.id)
+                OR EXISTS (SELECT 1 FROM tasks WHERE tasks.supplier_inventory_item_id = inventory_items.id)) AS is_busy
+        FROM inventory_items
+        JOIN projects ON projects.id = inventory_items.project_id
+        WHERE inventory_items.dtools_cloud_project_ref = %s
+        ORDER BY inventory_items.id DESC
+        """,
+        (external_ref,)
+    ).fetchall()
+    found = []
+    waiting = list(materials)
+    for row in rows:
+        if row["project_id"] == project_id:
+            continue
+        if quote_id and row.get("dtools_quote_id") and row["dtools_quote_id"] != quote_id:
+            continue
+        for material in waiting:
+            if (material.get("item_type") != "service"
+                    and str(material["source_item_id"]) == str(row.get("dtools_cloud_item_id") or "")
+                    and dtools_same_product(material, row)):
+                found.append(row)
+                waiting.remove(material)
+                break
+    return found
+
+
+def move_dtools_items_to_project(conn, project_id, rows):
+    """Undo a merge: take the lines out of the project they were merged into.
+    A line already on an order or a task stays, so nothing there breaks."""
+    rooms = conn.execute("SELECT id, name FROM rooms WHERE project_id = %s", (project_id,)).fetchall()
+    room_lookup = {normalize_lookup_key(room["name"]): room["id"] for room in rooms}
+    moved, stayed = [], []
+    for row in rows:
+        if row["is_busy"]:
+            stayed.append(row)
+            continue
+        room = conn.execute("SELECT name FROM rooms WHERE id = %s", (row["room_id"],)).fetchone() if row.get("room_id") else None
+        conn.execute(
+            "UPDATE inventory_items SET project_id = %s, room_id = %s, updated_at = %s WHERE id = %s",
+            (project_id, match_dtools_room(room_lookup, room["name"]) if room else None, utc_now_iso(), row["id"])
+        )
+        moved.append(row)
+    for old_id in {row["project_id"] for row in moved}:
+        ref = moved[0]["dtools_cloud_project_ref"]
+        left = conn.execute(
+            """
+            SELECT dtools_cloud_project_ref AS ref, COUNT(*) AS n FROM inventory_items
+            WHERE project_id = %s AND COALESCE(dtools_cloud_project_ref, '') <> ''
+            GROUP BY dtools_cloud_project_ref ORDER BY COUNT(*) DESC
+            """,
+            (old_id,)
+        ).fetchall()
+        if not any(row["ref"] == ref for row in left):
+            # the old project goes back to the D-Tools job it had before
+            conn.execute(
+                "UPDATE projects SET dtools_cloud_project_ref = %s WHERE id = %s AND dtools_cloud_project_ref = %s",
+                (left[0]["ref"] if left else None, old_id, ref)
+            )
+    return moved, stayed
+
+
+def dtools_name_list(names, limit=12):
+    names = [name for name in names if name]
+    text = ", ".join(names[:limit])
+    return text + (f" and {len(names) - limit} more" if len(names) > limit else "")
+
+
+def dtools_import_detail(result):
+    """Say by name what came in and what did not, so nothing goes missing quietly."""
+    text = ""
+    for label, key in [("Added", "imported_names"), ("Already here, not added again", "skipped_names"),
+                       ("Saved as labor/service, not as material", "service_names")]:
+        if result.get(key):
+            text += f" {label}: {dtools_name_list(result[key])}."
+    return text
+
+
+def create_project_from_dtools_preview(conn, project_info, locations, payload, external_ref, target_project_id=None, change_order="", move_items=False):
     project_info = project_info or {}
     project_name = (project_info.get("project_name") or "").strip()
     customer_name = (project_info.get("customer_name") or "").strip()
@@ -6221,11 +6367,8 @@ def create_project_from_dtools_preview(conn, project_info, locations, payload, e
         existing_project = conn.execute(
             "SELECT * FROM projects WHERE id = %s", (target_project_id,)
         ).fetchone()
-    if not existing_project and external_ref:
-        existing_project = conn.execute(
-            "SELECT * FROM projects WHERE dtools_cloud_project_ref = %s ORDER BY id DESC LIMIT 1",
-            (external_ref,)
-        ).fetchone()
+        if not existing_project:
+            raise RuntimeError("The project you picked no longer exists.")
 
     if existing_project:
         project_id = existing_project["id"]
@@ -6259,9 +6402,19 @@ def create_project_from_dtools_preview(conn, project_info, locations, payload, e
         # should not keep an old name here. The caller says so in its message.
         renamed_from = ""
         old_name = (existing_project.get("name") or "").strip()
-        if project_name and old_name and project_name != old_name:
+        # Another job added to this project must not rename it.
+        same_job = (existing_project.get("dtools_cloud_project_ref") or "") in ("", external_ref)
+        # A name someone made longer here, or one another project already has, stays too.
+        rename = (
+            project_name and old_name and project_name != old_name and same_job and not change_order
+            and not normalize_lookup_key(old_name).startswith(normalize_lookup_key(project_name))
+            and not conn.execute("SELECT 1 FROM projects WHERE LOWER(name) = LOWER(%s) AND id <> %s", (project_name, project_id)).fetchone()
+        )
+        if rename:
             conn.execute("UPDATE projects SET name = %s WHERE id = %s", (project_name, project_id))
             renamed_from = old_name
+        else:
+            project_name = old_name or project_name
         created_project = False
     else:
         row = conn.execute(
@@ -6306,8 +6459,18 @@ def create_project_from_dtools_preview(conn, project_info, locations, payload, e
         room_lookup.add(room_key)
         rooms_created += 1
 
-    import_result = import_dtools_materials(conn, project_id, external_ref or str(project_id), payload or {})
+    moved, stayed = [], []
+    if created_project and move_items:
+        materials = dtools_extract_materials(payload or {}, external_ref)
+        moved, stayed = move_dtools_items_to_project(
+            conn, project_id, dtools_items_in_other_projects(conn, external_ref, materials, dtools_payload_quote_id(payload), project_id)
+        )
+    import_result = import_dtools_materials(
+        conn, project_id, external_ref or str(project_id), payload or {}, change_order=change_order, skip_rows=moved + stayed
+    )
     import_result.update({
+        "moved_names": [f"{row['item_name']} (from {row['project_name']})" for row in moved],
+        "stayed_names": [f"{row['item_name']} (in {row['project_name']})" for row in stayed],
         "project_id": project_id,
         "created_project": created_project,
         "rooms_created": rooms_created,
@@ -15490,8 +15653,7 @@ def import_dtools_inventory(project_id):
             message += f" {result['rooms_created']} new room(s) created; existing rooms were merged."
         if result.get("services_saved"):
             message += f" {result['services_saved']} service/labor item(s) saved to Parts / Services."
-        if result["skipped"]:
-            message += f" {result['skipped']} duplicate item(s) skipped (already imported)."
+        message += dtools_import_detail(result)
         if result.get("phases_filled"):
             message += f" {result['phases_filled']} of them got the phase they were missing."
         if result["unmatched_rooms"]:
@@ -15587,6 +15749,8 @@ def dtools_import():
         "customer_address": "",
         "project_name": "",
         "dtools_picked_name": "",
+        "dtools_kind": "",
+        "dtools_quote_id": "",
         "public_proposal_url": "",
         "public_response_json": "",
         "project_endpoint_path": default_project_endpoint,
@@ -15610,6 +15774,8 @@ def dtools_import():
                 "dtools_proposal_id": request.form.get("dtools_proposal_id", "").strip(),
                 "dtools_proposal_number": request.form.get("dtools_proposal_number", "").strip(),
                 "dtools_picked_name": request.form.get("dtools_picked_name", "").strip(),
+                "dtools_kind": request.form.get("dtools_kind", "").strip(),
+                "dtools_quote_id": request.form.get("dtools_quote_id", "").strip(),
                 "customer_name": request.form.get("customer_name", "").strip(),
                 "customer_email": request.form.get("customer_email", "").strip(),
                 "customer_phone": request.form.get("customer_phone", "").strip(),
@@ -15638,8 +15804,16 @@ def dtools_import():
 
                 project_payload = None
                 proposal_payload = None
-                import_kind = request.form.get("dtools_kind", "").strip()
-                if import_kind in ("opportunity", "quote") and form_values["dtools_project_id"]:
+                import_kind = form_values["dtools_kind"]
+                quotes = []
+                if import_kind == "opportunity" and form_values["dtools_project_id"]:
+                    quotes = dtools_opportunity_quotes(form_values["dtools_project_id"])
+                    if not quotes:
+                        raise RuntimeError("No quote was found for this D-Tools opportunity.")
+                    if form_values["dtools_quote_id"] not in [quote["id"] for quote in quotes]:
+                        form_values["dtools_quote_id"] = quotes[0]["id"]
+                    proposal_payload = dtools_fetch_import_payload("quote", form_values["dtools_quote_id"])
+                elif import_kind == "quote" and form_values["dtools_project_id"]:
                     proposal_payload = dtools_fetch_import_payload(import_kind, form_values["dtools_project_id"])
                 elif form_values["dtools_project_id"]:
                     project_payload = dtools_cloud_fetch_payload(form_values["dtools_project_id"], form_values["project_endpoint_path"])
@@ -15701,33 +15875,56 @@ def dtools_import():
                     "sample_items": items[:20],
                 })
                 if import_action == "create_project":
+                    # One reference for the whole import, also when only pasted data was given.
+                    source_ref = (source_ref or project_info.get("proposal_number") or project_info.get("project_name")
+                                  or project_info.get("customer_name") or "").strip()
                     merge_decision = request.form.get("merge_decision", "").strip()
-                    merge_target_id = optional_int(request.form.get("merge_target_id"))
+                    quote_name = next((quote["name"] for quote in quotes if quote["id"] == form_values["dtools_quote_id"]), "")
+                    if not quote_name and isinstance(proposal_payload, dict):
+                        quote_name = str(proposal_payload.get("name") or "")
                     target_project_id = None
-                    if merge_decision == "merge" and merge_target_id:
-                        target_project_id = merge_target_id
-                    elif merge_decision != "new":
-                        candidate, match_type = find_matching_project(conn, project_info, source_ref)
-                        if match_type == "linked":
-                            target_project_id = candidate["id"]  # same D-Tools project: merge automatically
-                        elif candidate:
-                            # Similar project found - ask the admin before merging.
+                    change_order = ""
+                    move_items = False
+                    if merge_decision == "new":
+                        move_items = request.form.get("move_items") == "1"
+                        new_name = request.form.get("new_project_name", "").strip()[:200]
+                        if new_name:
+                            project_info["project_name"] = new_name
+                    elif merge_decision in ("merge", "change_order"):
+                        target_project_id = optional_int(request.form.get(merge_decision + "_target_id"))
+                        if not target_project_id:
+                            raise RuntimeError("Choose which project to add this to.")
+                        if merge_decision == "change_order":
+                            change_order = (request.form.get("change_order_name", "").strip() or quote_name or "D-Tools import")[:120]
+                    else:
+                        choices = dtools_import_project_choices(conn, project_info, source_ref)
+                        if choices or len(quotes) > 1:
+                            # Every job is a new project unless the admin says otherwise.
+                            full_items = dtools_extract_materials(source_payload, source_ref)
+                            held = dtools_items_in_other_projects(conn, source_ref, full_items, dtools_payload_quote_id(source_payload))
+                            new_name = project_info.get("project_name") or project_info.get("customer_name") or ""
+                            taken = {normalize_lookup_key(row["name"]) for row in conn.execute("SELECT name FROM projects").fetchall()}
+                            if normalize_lookup_key(new_name) in taken:
+                                for extra in (quote_name, project_info.get("proposal_number"), local_now().strftime("%m-%d-%Y")):
+                                    if extra and normalize_lookup_key(f"{new_name} - {extra}") not in taken:
+                                        new_name = f"{new_name} - {extra}"
+                                        break
                             result = {
                                 "status": "success",
                                 "message": message,
                                 "project_info": project_info,
-                                "items": items[:20],
-                                "locations": locations[:30],
+                                "items": full_items,
+                                "locations": locations,
                                 "material_count": material_count,
                                 "labor_count": labor_count,
                                 "room_count": room_count,
                                 "merge_prompt": {
-                                    "match_type": match_type,
-                                    "project_id": candidate["id"],
-                                    "project_name": candidate.get("name"),
-                                    "customer_name": candidate.get("customer_name"),
-                                    "dtools_project_id": form_values["dtools_project_id"],
-                                    "dtools_kind": import_kind,
+                                    "choices": choices,
+                                    "quotes": quotes,
+                                    "quote_name": quote_name,
+                                    "new_name": new_name,
+                                    "held": held,
+                                    "all_projects": conn.execute("SELECT id, name, customer_name FROM projects ORDER BY LOWER(name)").fetchall(),
                                 },
                             }
                             save_dtools_import_log(
@@ -15735,7 +15932,7 @@ def dtools_import():
                                 form_values["dtools_proposal_id"] or form_values["dtools_proposal_number"],
                                 form_values["project_endpoint_path"],
                                 form_values["public_proposal_url"] or form_values["proposal_endpoint_path"],
-                                "success", f"Similar project found: {candidate.get('name')}",
+                                "success", "Asked: new project, change order or update",
                                 payload_preview, "", material_count, labor_count, room_count,
                             )
                             return render_template("dtools_import.html", config=config, result=result, logs=[], form_values=form_values)
@@ -15746,9 +15943,16 @@ def dtools_import():
                         source_payload,
                         source_ref,
                         target_project_id=target_project_id,
+                        change_order=change_order,
+                        move_items=move_items,
                     )
                     conn.commit()
-                    action_text = "created" if create_result.get("created_project") else "merged into existing project"
+                    if create_result.get("created_project"):
+                        action_text = "created"
+                    elif change_order:
+                        action_text = f"updated with change order \"{change_order}\""
+                    else:
+                        action_text = "updated"
                     named = create_result.get("project_name") or ""
                     if create_result.get("renamed_from"):
                         action_text += (f" and renamed from \"{create_result['renamed_from']}\" "
@@ -15761,12 +15965,15 @@ def dtools_import():
                         f"{create_result.get('imported', 0)} inventory item(s) added as Needs Purchase. "
                         f"{create_result.get('catalog_saved', 0)} catalog item(s) saved."
                     )
+                    if create_result.get("moved_names"):
+                        message += f" Moved here: {dtools_name_list(create_result['moved_names'])}."
+                    if create_result.get("stayed_names"):
+                        message += f" Left where it was because it is on an order or a task: {dtools_name_list(create_result['stayed_names'])}."
+                    message += dtools_import_detail(create_result)
                     if create_result.get("client_supplied"):
                         message += f" {create_result['client_supplied']} item(s) marked Client Supplied (provided by the client, no purchase needed)."
                     if create_result.get("services_saved"):
                         message += f" {create_result['services_saved']} service/labor item(s) saved to Items & Catalog."
-                    if create_result.get("skipped"):
-                        message += f" {create_result['skipped']} duplicate item(s) skipped."
                     if create_result.get("unmatched_rooms"):
                         message += f" {create_result['unmatched_rooms']} item(s) did not match a room and stayed at the project level."
                     payload_preview = dtools_payload_snippet({
@@ -15794,6 +16001,7 @@ def dtools_import():
                     return redirect(url_for("project_materials", project_id=create_result["project_id"]))
                 flash(message)
             except Exception as e:
+                conn.rollback()  # never leave half an import behind
                 error_log = str(e)
                 if "401" in error_log and "Unauthorized" in error_log:
                     error_log += " This means the D-Tools Cloud API key/header cannot access that endpoint. Use the public proposal Request URL from Chrome Network, or update the D-Tools API credentials in Settings."
