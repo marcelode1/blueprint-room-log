@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-03 V14"
+APP_BUILD = "2026-12-03 V15"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -1202,7 +1202,6 @@ def init_db():
         "CREATE TABLE IF NOT EXISTS project_delete_codes (id SERIAL PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE, admin_id INTEGER REFERENCES users(id) ON DELETE CASCADE, pin_hash TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS task_delete_codes (id SERIAL PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, admin_id INTEGER REFERENCES users(id) ON DELETE CASCADE, pin_hash TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS room_delete_codes (id SERIAL PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, admin_id INTEGER REFERENCES users(id) ON DELETE CASCADE, pin_hash TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS room_old_names (id SERIAL PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, name TEXT NOT NULL, changed_by INTEGER REFERENCES users(id) ON DELETE SET NULL, changed_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS attendance_delete_codes (id SERIAL PRIMARY KEY, ci_id INTEGER, co_id INTEGER, admin_id INTEGER REFERENCES users(id) ON DELETE CASCADE, pin_hash TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS project_report_action_codes (id SERIAL PRIMARY KEY, admin_id INTEGER REFERENCES users(id) ON DELETE CASCADE, action TEXT NOT NULL, task_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE, source_type TEXT, source_id INTEGER, next_url TEXT, pin_hash TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS worker_location_pings (id SERIAL PRIMARY KEY, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE, project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL, attendance_event_id INTEGER REFERENCES attendance_events(id) ON DELETE SET NULL, latitude DOUBLE PRECISION NOT NULL, longitude DOUBLE PRECISION NOT NULL, accuracy DOUBLE PRECISION, address TEXT, event_timezone TEXT, created_at TEXT NOT NULL)",
@@ -1384,6 +1383,14 @@ def init_db():
     upgrade_real_columns_to_double(conn)
     clear_legacy_po_cart_note(conn)
     split_po_activity_from_notes(conn)
+
+    try:
+        # on its own, so an older step that fails cannot undo it
+        conn.execute("CREATE TABLE IF NOT EXISTS room_old_names (id SERIAL PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, name TEXT NOT NULL, changed_by INTEGER REFERENCES users(id) ON DELETE SET NULL, changed_at TEXT NOT NULL)")
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        print("Room names table skipped:", e)
 
     try:
         ensure_inventory_location_table(conn)
