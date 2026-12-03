@@ -105,6 +105,7 @@
 
 {% if show_inventory %}
 <section class="roomPanel" data-room-panel="inventory" role="tabpanel" aria-label="Room inventory">
+{% if can_edit_inventory() %}{% include "_pickup_list.html" %}{% endif %}
 <div class="card">
     <div class="roomPanelHead">
         <h3>Room Inventory</h3>

@@ -1,0 +1,63 @@
+{# The Pickup List: materials waiting to go on a pickup task. One task goes to
+   one supplier, so the list is grouped by supplier. #}
+{% if pickup_groups %}
+{% set pickup_count = pickup_groups|sum(attribute='count') %}
+<div class="card pickupListCard" id="pickupListCard">
+    <h3>Pickup List <span class="pickupListCount">{{ pickup_count }} item{{ '' if pickup_count == 1 else 's' }}</span></h3>
+    <p class="muted" style="margin-top:0">Keep adding materials as you go down the list. When you're done, create the pickup task.</p>
+    {% for g in pickup_groups %}
+    <div class="pickupListGroup">
+        <h4>{{ g.supplier_name }}</h4>
+        {% for c in g.rows %}
+        <div class="pickupListRow">
+            <div>
+                <strong>{{ c.item_name }}</strong> &mdash; {{ '%g'|format(c.quantity or 1) }}
+                {% if c.brand %} | {{ c.brand }}{% endif %}{% if c.item_model %} | {{ c.item_model }}{% endif %}
+                <br><span class="muted">For: {% if c.project_id != project.id %}{{ c.project_name or 'General inventory' }} | {% endif %}{{ c.room_name or 'Project general' }}</span>
+                {% if c.note %}<br><span class="muted">{{ c.note }}</span>{% endif %}
+            </div>
+            <form method="post" action="{{ url_for('remove_from_pickup_list') }}">
+                <input type="hidden" name="next" value="{{ request.full_path }}">
+                <input type="hidden" name="inventory_item_id" value="{{ c.id }}">
+                <button type="submit" class="btn-danger pickupListRemove">Remove</button>
+            </form>
+        </div>
+        {% endfor %}
+        <a class="btn-link pickupListCreate" href="{{ url_for('create_global_task', pickup_list=g.supplier_id) }}">Create Pickup Task{% if pickup_groups|length > 1 %} for {{ g.supplier_name }}{% endif %} ({{ g.count }})</a>
+    </div>
+    {% endfor %}
+    <form method="post" action="{{ url_for('clear_pickup_list') }}" onsubmit="return confirm('Remove every item from the Pickup List?');" style="margin:10px 0 0">
+        <input type="hidden" name="next" value="{{ request.full_path }}">
+        <button type="submit" class="btn-secondary pickupListClear">Clear List</button>
+    </form>
+</div>
+<button type="button" class="pickupListBar" id="pickupListBar" hidden>Pickup List: {{ pickup_count }} item{{ '' if pickup_count == 1 else 's' }} &mdash; see the list</button>
+<style>
+.pickupListCard{border:2px solid #0d9488}
+.pickupListCount{font-size:13px;font-weight:800;background:#ccfbf1;color:#0f766e;border-radius:999px;padding:3px 10px;margin-left:8px;vertical-align:middle}
+.pickupListGroup{border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px}
+.pickupListGroup h4{margin:0 0 8px}
+.pickupListRow{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;border-bottom:1px solid var(--border);padding:7px 0}
+.pickupListRow form{margin:0}
+.pickupListRemove{width:auto!important;min-height:32px!important;padding:5px 10px!important;margin:0!important;font-size:12px!important}
+.pickupListCreate{margin:10px 0 0!important}
+.pickupListClear{width:auto!important;margin:0!important}
+.pickupListBar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:290;width:auto!important;margin:0!important;
+    padding:12px 20px!important;border-radius:999px!important;background:#0f766e!important;color:#fff!important;font-weight:800;box-shadow:0 10px 26px rgba(0,0,0,.3)}
+.pickupListBar[hidden]{display:none!important}
+@media(max-width:760px){.pickupListBar{bottom:88px;white-space:nowrap}}
+</style>
+<script>
+(function(){
+    // The bar shows only while the list itself is off the screen.
+    const card=document.getElementById("pickupListCard"),bar=document.getElementById("pickupListBar");
+    if(!card||!bar)return;
+    bar.addEventListener("click",()=>card.scrollIntoView({block:"start"}));
+    if(!("IntersectionObserver" in window)){bar.hidden=false;return;}
+    new IntersectionObserver(entries=>{
+        const e=entries[entries.length-1];
+        bar.hidden=e.isIntersecting||!card.offsetParent;
+    }).observe(card);
+})();
+</script>
+{% endif %}

@@ -2,14 +2,19 @@
    exactly the same columns; the caller only sets which lines to list. #}
 {% set can_edit = can_edit_inventory() %}
 {% set prefix = bom_edit_prefix|default('bomEdit') %}
-{% set span = 6 + (1 if can_edit else 0) %}
+{# a room's own list is all one room, so only the project's list names it #}
+{% set show_room = bom_show_room|default(false) %}
+{% set span = 6 + (1 if can_edit else 0) + (1 if show_room else 0) %}
 {% set cart_item_ids = task_cart|default([])|map(attribute='inventory_item_id')|list %}
+{% set pickup_list_ids = [] %}
+{% for g in pickup_groups|default([]) %}{% for c in g.rows %}{% set _ = pickup_list_ids.append(c.id) %}{% endfor %}{% endfor %}
 {% set po_cart_item_ids = po_cart|default([])|map(attribute='inventory_item_id')|list %}
 <div class="inventoryWrap">
     <table class="inventoryTable bomTable {{ bom_table_class|default('') }}">
         <thead>
             <tr>
                 <th>Item</th>
+                {% if show_room %}<th>Room</th>{% endif %}
                 <th>Qty</th>
                 <th>Model #</th>
                 <th>Brand</th>
@@ -22,6 +27,7 @@
         {% for item in bom_items %}
             <tr class="inventoryStatus inventory-{{ item.status }}">
                 <td><strong>{{ item.item_name }}</strong>{% if can_edit %}<button type="button" class="bomEditLink" data-edit-row="{{ prefix }}{{ item.id }}">Edit</button>{% endif %}{% if item.used_note %}<p class="muted">{{ item.used_note }}</p>{% endif %}</td>
+                {% if show_room %}<td class="bomRoom">{{ item.room_name or 'Project general' }}</td>{% endif %}
                 <td>{{ item.quantity }}</td>
                 <td>{{ item.item_model or '-' }}</td>
                 <td>{{ item.brand or '-' }}</td>
@@ -54,12 +60,14 @@
                         <input type="hidden" name="next" value="{{ request.full_path }}">
                         <input type="hidden" name="project_id" value="{{ project.id }}">
                         <select name="status" class="inventoryActionSelect" data-current-status="{{ item.status }}"
-                                data-pickup-url="{{ url_for('create_global_task', project_id=project.id, room_id=item.room_id, supplier_id=item.supplier_id, pickup_item_id=item.id) }}"
+                                {% if item.id in pickup_list_ids %}data-in-pickup-list="1"{% endif %}
                                 data-item-id="{{ item.id }}" data-item-name="{{ item.item_name }}" data-item-room-id="{{ item.room_id or '' }}"
                                 data-item-qty="{{ item.quantity or 1 }}" data-supplier-id="{{ item.supplier_id or '' }}"
-                                data-supplier-name="{{ item.supplier_name or '' }}">
+                                data-supplier-name="{{ item.supplier_name or '' }}"
+                                {% if is_main_admin() %}data-delete-url="{{ url_for('delete_inventory_item', item_id=item.id) }}"{% endif %}
+                                data-order-number="{{ active_po_by_item[item.id].po_number if item.id in active_po_by_item else '' }}">
                             {% for value, label in status_options.items() %}<option value="{{ value }}" {% if item.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
-                            {% if item.id not in pickup_tasks_by_item %}
+                            {% if item.id not in pickup_tasks_by_item and item.id not in pickup_list_ids %}
                             <option value="__create_pickup_task__">Create a pickup task</option>
                             {% endif %}
                             {% if item.id not in cart_item_ids %}
@@ -68,12 +76,14 @@
                             {% if item.id not in po_cart_item_ids and item.id not in active_po_by_item %}
                             <option value="__create_an_order__">Create an Order</option>
                             {% endif %}
+                            {% if is_main_admin() %}<option value="__delete_item__" class="inventoryDeleteOption">Delete</option>{% endif %}
                         </select>
                         {% if item.id in active_po_by_item %}
                             {% set apo = active_po_by_item[item.id] %}
                             <a class="inTaskCartNote onOrderNote" href="{{ url_for('order_view', po_id=apo.po_id) }}">{{ apo.po_number }} &middot; {{ po_status_label(apo.status) }}</a>
                         {% endif %}
                         {% if item.id in cart_item_ids %}<span class="inTaskCartNote">In Task Cart</span>{% endif %}
+                        {% if item.id in pickup_list_ids %}<span class="inTaskCartNote inPickupListNote">In Pickup List</span>{% endif %}
                         {% if item.id in po_cart_item_ids %}<span class="inTaskCartNote inOrderCartNote">In Order Cart</span>{% endif %}
                         {% if item.id in pickup_tasks_by_item %}
                             <a class="inTaskCartNote pickupTaskNote" href="{{ url_for('open_task_workspace', task_id=pickup_tasks_by_item[item.id].id) }}">Pickup task {{ pickup_tasks_by_item[item.id].task_number or pickup_tasks_by_item[item.id].id }} created</a>

@@ -3,6 +3,8 @@ from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash, check_password_hash
 from email.message import EmailMessage
 from datetime import datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
+import functools
 from zoneinfo import ZoneInfo
 import os, uuid, zipfile, tempfile, json, mimetypes, smtplib, ssl, secrets, csv, io, urllib.parse, urllib.request, urllib.error, base64, re, hashlib, math, threading
 import psycopg
@@ -33,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-11-23 V1"
+APP_BUILD = "2026-12-02 V1"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -4585,10 +4587,12 @@ def supplier_items_from_task_form(conn, supplier):
                 return [], "You do not have access to that supplier material."
             pickup_date = (row.get("pickup_date") or existing_item.get("item_date") or local_now().date().isoformat()).strip()
             pickup_time = (row.get("pickup_time") or existing_item.get("supplier_pickup_time") or "").strip()
-            purchase_note = (row.get("purchase_note") or request.form.get("supplier_purchase_note") or "").strip()
             used_note = existing_item.get("used_note") or ""
-            if purchase_note and purchase_note not in used_note:
-                used_note = "\n".join(part for part in [used_note, purchase_note] if part).strip()
+            # the note on this material, then the note for the whole pickup
+            for purchase_note in (row.get("purchase_note"), request.form.get("supplier_purchase_note")):
+                purchase_note = (purchase_note or "").strip()
+                if purchase_note and purchase_note not in used_note:
+                    used_note = "\n".join(part for part in [used_note, purchase_note] if part).strip()
             conn.execute(
                 """
                 UPDATE inventory_items
@@ -5046,6 +5050,10 @@ def delete_inventory_item_record(conn, item_id, project_id=None):
     conn.execute("DELETE FROM inventory_items WHERE id = %s", (item["id"],))
     if legacy_material_id:
         conn.execute("DELETE FROM material_inventory WHERE id = %s", (legacy_material_id,))
+    # A deleted material must not stay behind in a list or a cart.
+    drop_from_pickup_list([item["id"]])
+    set_po_cart([row for row in get_po_cart() if row.get("inventory_item_id") != item["id"]])
+    set_task_cart([row for row in get_task_cart() if row.get("inventory_item_id") != item["id"]])
     return True
 
 
@@ -10318,6 +10326,104 @@ def clear_task_cart():
     return redirect(safe_next_url("index"))
 
 
+def get_pickup_list():
+    """Materials waiting to go on a pickup task. It lives in the session cookie,
+    so only the item, the supplier and a short note are kept; the rest is read
+    from the inventory when the list is shown."""
+    rows = session.get("pickup_list")
+    return rows if isinstance(rows, list) else []
+
+
+def set_pickup_list(rows):
+    session["pickup_list"] = rows
+
+
+def drop_from_pickup_list(item_ids):
+    item_ids = set(item_ids)
+    set_pickup_list([row for row in get_pickup_list() if row.get("id") not in item_ids])
+
+
+def pickup_list_groups(conn):
+    """The pickup list with its materials, one group per supplier (a pickup task
+    goes to one supplier). Materials that no longer exist drop off the list."""
+    saved = get_pickup_list()
+    if not saved:
+        return []
+    found = {
+        row["id"]: row for row in conn.execute(
+            """
+            SELECT inventory_items.*, projects.name AS project_name, rooms.name AS room_name
+            FROM inventory_items
+            LEFT JOIN projects ON inventory_items.project_id = projects.id
+            LEFT JOIN rooms ON inventory_items.room_id = rooms.id
+            WHERE inventory_items.id = ANY(%s)
+            """,
+            ([row.get("id") for row in saved],)
+        ).fetchall()
+    }
+    suppliers = {row["id"]: row["name"] for row in fetch_suppliers(conn)}
+    kept, groups = [], {}
+    for row in saved:
+        item = found.get(row.get("id"))
+        supplier_id = row.get("s")
+        if not item or supplier_id not in suppliers or not inventory_item_access_allowed(conn, item):
+            continue
+        kept.append(row)
+        group = groups.setdefault(supplier_id, {
+            "supplier_id": supplier_id, "supplier_name": suppliers[supplier_id], "rows": [], "count": 0
+        })
+        entry = dict(item)
+        entry["note"] = row.get("n") or ""
+        group["rows"].append(entry)
+        group["count"] += 1
+    if len(kept) != len(saved):
+        set_pickup_list(kept)
+    return list(groups.values())
+
+
+@app.route("/tasks/pickup-list/add", methods=["POST"])
+@admin_required
+def add_to_pickup_list():
+    conn = db()
+    item_id = request.form.get("inventory_item_id", type=int)
+    supplier_id = request.form.get("supplier_id", type=int)
+    item = conn.execute("SELECT * FROM inventory_items WHERE id = %s", (item_id,)).fetchone() if item_id else None
+    supplier = conn.execute("SELECT id, name FROM suppliers WHERE id = %s", (supplier_id,)).fetchone() if supplier_id else None
+    allowed = bool(item) and inventory_item_access_allowed(conn, item)
+    conn.close()
+    if not allowed:
+        flash("That material could not be added to the Pickup List.")
+        return redirect(safe_next_url("index"))
+    if not supplier:
+        flash("Choose the supplier to pick it up from.")
+        return redirect(safe_next_url("index"))
+    rows = [row for row in get_pickup_list() if row.get("id") != item["id"]]
+    entry = {"id": item["id"], "s": supplier["id"]}
+    note = (request.form.get("comment") or "").strip()[:120]
+    if note:
+        entry["n"] = note
+    rows.append(entry)
+    set_pickup_list(rows)
+    flash(f"{item.get('item_name')} added to the Pickup List ({len(rows)} item{'s' if len(rows) != 1 else ''}).")
+    return redirect(safe_next_url("index"))
+
+
+@app.route("/tasks/pickup-list/remove", methods=["POST"])
+@admin_required
+def remove_from_pickup_list():
+    drop_from_pickup_list([request.form.get("inventory_item_id", type=int)])
+    flash("Removed from the Pickup List.")
+    return redirect(safe_next_url("index"))
+
+
+@app.route("/tasks/pickup-list/clear", methods=["POST"])
+@admin_required
+def clear_pickup_list():
+    set_pickup_list([])
+    flash("Pickup List cleared.")
+    return redirect(safe_next_url("index"))
+
+
 def inventory_reservation_detail(conn, item_id):
     """Which open tasks are holding this inventory item, so a 'not enough
     available' message can say where the missing quantity went."""
@@ -13650,6 +13756,7 @@ US_STATE_CODES = {
 ADDRESS_CACHE = {}
 ADDRESS_CACHE_LOCK = threading.Lock()
 ADDRESS_CACHE_SECONDS = 600
+ADDRESS_POOL = ThreadPoolExecutor(max_workers=8)
 
 
 def address_google_key():
@@ -13694,8 +13801,8 @@ def address_label(street, city, state, zip_code):
     return build_full_address(street, city, state, zip_code)[1]
 
 
-def address_bias_point():
-    """Where the company is, so suggestions near it come first."""
+def address_company_place():
+    """The company's city, state and ZIP code."""
     city = (get_app_setting("company_city") or "").strip()
     state = (get_app_setting("company_state") or "").strip()
     zip_code = (get_app_setting("company_zip_code") or "").strip()
@@ -13711,7 +13818,12 @@ def address_bias_point():
                 city, state = row["customer_city"] or "", row["customer_state"] or ""
         except Exception:
             pass
-    place = " ".join(part for part in [city, state, zip_code] if part)
+    return city, state, zip_code
+
+
+def address_bias_point(company=None):
+    """Where the company is, so suggestions near it come first."""
+    place = " ".join(part for part in (company or address_company_place()) if part)
     if not place:
         return None
 
@@ -13746,6 +13858,9 @@ def address_key_words(query):
     """The words that name the street or town, so a result that shares none of
     them (the same house number on some other street) can be left out."""
     skip = ADDRESS_FILLER_WORDS | set(ADDRESS_SUFFIXES) | {name.lower() for name in ADDRESS_SUFFIXES.values()}
+    skip |= {name.lower() for name in ADDRESS_DIRECTIONS.values()}
+    skip |= {word for name in US_STATE_CODES for word in name.split()}
+    return [word for word in re.findall(r"[a-z]+", (query or "").lower()) if len(word) >= 3 and word not in skip]
 
 
 ADDRESS_SUFFIXES = {
@@ -13787,24 +13902,43 @@ def address_typed_number(query):
 
 
 def photon_request_url(query, bias):
-    params = {"q": address_spelled_out(query), "limit": 15, "lang": "en"}
+    params = {"q": address_spelled_out(query), "limit": 40, "lang": "en"}
     if bias:
         params.update({"lat": f"{bias[0]:.4f}", "lon": f"{bias[1]:.4f}"})
     return "https://photon.komoot.io/api/?" + urllib.parse.urlencode(params)
 
 
-def photon_address_suggestions(query, bias, data=None):
-    """data is Photon's answer when the browser fetched it itself (the server
-    could not reach Photon); otherwise the server asks."""
-    if data is None:
-        data = address_fetch_json(photon_request_url(query, bias))
+def photon_request_urls(query, bias):
+    """The nearest matches, then the same street over a much wider area (the
+    first answer alone stops a few towns away)."""
+    urls = [photon_request_url(query, bias)]
+    if bias:
+        street = re.sub(r"^\s*\d+[A-Za-z]?(?:-\d+)?\s+", "", address_spelled_out(query))
+        urls.append("https://photon.komoot.io/api/?" + urllib.parse.urlencode({
+            "q": street, "limit": 40, "lang": "en", "lat": f"{bias[0]:.4f}", "lon": f"{bias[1]:.4f}",
+            "location_bias_scale": "0.1", "zoom": "8"}))
+    return urls
+
+
+def address_numbered_street(query):
+    """The 82 of '1936 NW 82 Ave', or ''."""
+    match = re.match(r"\s*\d+[a-z]?(?:-\d+)?\s+(?:(?:n|s|e|w|ne|nw|se|sw|north|south|east|west|northeast|northwest|southeast|southwest)\.?\s+)?(\d{1,3})(?:st|nd|rd|th)?\b",
+                     query or "", re.I)
+    return match.group(1) if match else ""
+
+
+def photon_address_suggestions(query, data):
+    """Rows from Photon's answer: one per street and city."""
     typed_number = address_typed_number(query)
     key_words = address_key_words(address_spelled_out(query))
+    street_number = address_numbered_street(query)
     found = []
     for feature in data.get("features") or []:
         p = feature.get("properties") or {}
         kind = p.get("type") or ""
         if p.get("housenumber"):
+            if typed_number and str(p["housenumber"]).lower() != typed_number.lower():
+                continue
             street = f"{p.get('housenumber')} {p.get('street') or p.get('name') or ''}".strip()
         elif kind == "street" and p.get("name"):
             street = f"{typed_number} {p['name']}".strip() if typed_number else p["name"]
@@ -13812,25 +13946,146 @@ def photon_address_suggestions(query, bias, data=None):
             street = f"{typed_number} {p['street']}".strip() if typed_number else p["street"]
         else:
             continue
-        country = (p.get("countrycode") or "").upper()
-        if country != "US":
+        if (p.get("countrycode") or "").upper() != "US":
             continue
-        city = p.get("city") or p.get("town") or p.get("village") or p.get("district") or p.get("county") or ""
-        state = address_state_code(p.get("state"))
-        zip_code = p.get("postcode") or ""
-        label = address_label(street, city, state, zip_code)
-        if key_words:
-            words = re.findall(r"[a-z]+", label.lower())
-            if not any(word.startswith(key) for key in key_words for word in words):
-                continue
-        found.append({"label": label, "street": street, "city": city, "state": state, "zip": zip_code})
-    results, seen = [], set()
+        town = p.get("city") or p.get("town") or p.get("village") or p.get("district") or ""
+        name = street[len(typed_number):] if typed_number else street
+        if street_number and not re.search(rf"\b{street_number}(?:st|nd|rd|th)?\b", name, re.I):
+            continue
+        found.append({"street": street, "city": town or p.get("county") or "", "town": bool(town),
+                      "state": address_state_code(p.get("state")), "zip": p.get("postcode") or ""})
+    if key_words:
+        named = []
+        for item in found:
+            words = re.findall(r"[a-z]+", f"{item['street']} {item['city']}".lower())
+            if any(word.startswith(key) for key in key_words for word in words):
+                named.append(item)
+        found = named or found
+    if any(item["town"] for item in found):
+        found = [item for item in found if item["town"]]
+    rows = {}
     for item in found:
-        if item["label"].lower() in seen:
+        key = (item["street"].lower(), item["city"].lower(), item["state"])
+        row = rows.setdefault(key, {"street": item["street"], "city": item["city"], "state": item["state"], "zips": set()})
+        if item["zip"]:
+            row["zips"].add(item["zip"])
+    results = []
+    for row in rows.values():
+        # A street that crosses several ZIP codes does not tell us this house's.
+        zip_code = next(iter(row["zips"])) if len(row["zips"]) == 1 else ""
+        results.append({"label": address_label(row["street"], row["city"], row["state"], zip_code),
+                        "street": row["street"], "city": row["city"], "state": row["state"], "zip": zip_code})
+    return results
+
+
+def census_query(query, state):
+    """The typed text with the company's state added, unless a state or ZIP
+    code is already there."""
+    text = (query or "").strip(" ,")
+    if re.search(r"\s\d{5}(?:-\d{4})?$", text):
+        return text
+    tail = text.rsplit(",", 1)[-1].strip().lower() if "," in text else ""
+    last = text.split()[-1].lower().strip(",.") if text else ""
+    codes = {code.lower() for code in US_STATE_CODES.values()}
+    if tail in codes or tail in US_STATE_CODES:
+        return text
+    if last in US_STATE_CODES or (last in codes and last not in ADDRESS_SUFFIXES and last not in ADDRESS_DIRECTIONS):
+        return text
+    return f"{text}, {state}" if state else text
+
+
+def census_title(value):
+    words = []
+    for word in (value or "").split():
+        if re.match(r"^\d+(ST|ND|RD|TH)$", word):
+            words.append(word.lower())
+        elif word.lower() in ADDRESS_DIRECTIONS and len(word) <= 2:
+            words.append(word)
+        else:
+            words.append(word.capitalize())
+    return " ".join(words)
+
+
+def census_addresses(text, typed_number):
+    """Real addresses from the US Census address service (free, no key)."""
+    url = "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?" + urllib.parse.urlencode({
+        "address": text, "benchmark": "Public_AR_Current", "format": "json"})
+
+    def find():
+        data = address_fetch_json(url, timeout=6)
+        rows = []
+        for match in (data.get("result") or {}).get("addressMatches") or []:
+            pieces = [piece.strip() for piece in (match.get("matchedAddress") or "").split(",")]
+            if len(pieces) < 4:
+                continue
+            point = match.get("coordinates") or {}
+            rows.append({"street": census_title(pieces[0]), "city": census_title(pieces[-3]), "state": pieces[-2],
+                         "zip": pieces[-1], "lat": point.get("y"), "lon": point.get("x")})
+        return rows
+
+    rows = address_cached(("census", text.lower()), find)
+    asked = re.match(r"\s*\S+\s+(\S+)\s+\S", text)
+    direction = (asked.group(1).lower().rstrip(".") if asked else "")
+    direction = {name.lower(): code for code, name in ADDRESS_DIRECTIONS.items()}.get(direction, direction)
+    street_number = address_numbered_street(text)
+    kept = []
+    for row in rows:
+        words = row["street"].lower().split()
+        if not words or words[0] != typed_number.lower():
             continue
-        seen.add(item["label"].lower())
-        results.append(item)
-    return results[:6]
+        # Plantation's SW 82nd Ave is not an answer to NW 82nd Ave.
+        if direction in ADDRESS_DIRECTIONS and direction not in words[1:]:
+            continue
+        if street_number and not any(re.match(rf"^{street_number}(st|nd|rd|th)?$", word) for word in words[1:]):
+            continue
+        kept.append(row)
+    return kept
+
+
+def census_suggestions(query, bias, state):
+    typed_number = address_typed_number(query)
+    if not typed_number or len(query) < 6:
+        return []
+    rows = census_addresses(census_query(query, state), typed_number)
+    if bias:
+        rows = sorted(rows, key=lambda r: (float(r["lat"] or 0) - bias[0]) ** 2 + (float(r["lon"] or 0) - bias[1]) ** 2)
+    results, seen = [], set()
+    for row in rows:
+        label = address_label(row["street"], row["city"], row["state"], row["zip"])
+        if label.lower() not in seen:
+            seen.add(label.lower())
+            results.append({"label": label, "street": row["street"], "city": row["city"],
+                            "state": row["state"], "zip": row["zip"], "confirmed": True})
+    return results[:12]
+
+
+def free_address_suggestions(query, bias, state, data=None):
+    """Addresses the Census confirms first, nearest first; then the same street
+    in other towns from OpenStreetMap. data is Photon's answer when the browser
+    fetched it itself (the server could not reach Photon)."""
+    census_job = ADDRESS_POOL.submit(census_suggestions, query, bias, state)
+    photon_error = None
+    if data is None:
+        jobs = [ADDRESS_POOL.submit(address_cached, ("photon", url), functools.partial(address_fetch_json, url))
+                for url in photon_request_urls(query, bias)]
+        data = {"features": []}
+        for job in jobs:
+            try:
+                data["features"] += job.result(timeout=9).get("features") or []
+            except Exception as exc:
+                photon_error = exc
+                app.logger.warning("Photon address lookup failed: %s", exc)
+    try:
+        confirmed = census_job.result(timeout=4)
+    except Exception as exc:
+        app.logger.warning("Census address lookup failed: %s", exc)
+        confirmed = []
+    if photon_error and not data["features"] and not confirmed:
+        raise photon_error
+    towns = {(item["city"].lower(), item["state"]) for item in confirmed}
+    others = [item for item in photon_address_suggestions(query, data)
+              if not confirmed or (item["city"].lower(), item["state"]) not in towns]
+    return confirmed + others[:max(8, 20 - len(confirmed))]
 
 
 def google_address_suggestions(query, token, bias, key):
@@ -13889,9 +14144,10 @@ def address_suggest():
         data = payload.get("data")
         if len(query) < 4 or not isinstance(data, dict) or not isinstance(data.get("features"), list):
             return jsonify({"results": [], "provider": "osm"})
-        data = {"features": [f for f in data["features"][:40] if isinstance(f, dict)]}
+        data = {"features": [f for f in data["features"][:100] if isinstance(f, dict)]}
         try:
-            results = photon_address_suggestions(query, None, data=data)
+            company = address_company_place()
+            results = free_address_suggestions(query, address_bias_point(company), address_state_code(company[1]), data=data)
         except Exception as exc:
             app.logger.warning("Address suggestions from the browser failed: %s", exc)
             results = []
@@ -13902,22 +14158,40 @@ def address_suggest():
     key = address_google_key()
     provider = "google" if key else "osm"
     if not key and request.args.get("url_only"):
-        return jsonify({"results": [], "provider": provider, "fallback_url": photon_request_url(query, address_bias_point())})
+        return jsonify({"results": [], "provider": provider, "fallback_urls": photon_request_urls(query, address_bias_point())})
     bias = None
     try:
-        bias = address_bias_point()
+        company = address_company_place()
+        bias = address_bias_point(company)
         if key:
             token = (request.args.get("s") or "")[:64]
             results = google_address_suggestions(query, token, bias, key)
         else:
-            results = address_cached(("osm", query.lower(), bias), lambda: photon_address_suggestions(query, bias))
+            results = free_address_suggestions(query, bias, address_state_code(company[1]))
     except Exception as exc:
         app.logger.warning("Address suggestions failed (%s): %s", provider, exc)
         answer = {"results": [], "provider": provider, "error": "Address lookup is not answering right now."}
         if not key:
-            answer["fallback_url"] = photon_request_url(query, bias)
+            answer["fallback_urls"] = photon_request_urls(query, bias)
         return jsonify(answer)
     return jsonify({"results": results, "provider": provider})
+
+
+@app.route("/address-check")
+@login_required
+def address_check():
+    """Is this house number real in this town? Gives the right ZIP code."""
+    street, city, state = [(request.args.get(k) or "").strip()[:120] for k in ("street", "city", "state")]
+    number = address_typed_number(street)
+    if not number or not city:
+        return jsonify({"confirmed": False})
+    try:
+        for row in census_addresses(f"{street}, {city}, {state}", number):
+            if row["city"].lower() == city.lower() and (not state or row["state"] == state):
+                return jsonify({"confirmed": True, "zip": row["zip"]})
+    except Exception as exc:
+        app.logger.warning("Address check failed: %s", exc)
+    return jsonify({"confirmed": False})
 
 
 @app.route("/address-details")
@@ -14718,10 +14992,20 @@ def inventory_action_context(conn, items):
         return pickup_tasks_by_item, active_po_by_item
     try:
         for row in conn.execute(
-            "SELECT id, task_number, supplier_inventory_item_id FROM tasks WHERE supplier_inventory_item_id = ANY(%s)",
-            (item_ids,)
+            """
+            SELECT tasks.id, tasks.task_number, task_supplier_items.inventory_item_id AS item_id
+            FROM task_supplier_items
+            JOIN tasks ON task_supplier_items.task_id = tasks.id
+            WHERE task_supplier_items.inventory_item_id = ANY(%s)
+            UNION
+            SELECT id, task_number, supplier_inventory_item_id AS item_id
+            FROM tasks WHERE supplier_inventory_item_id = ANY(%s)
+            ORDER BY 1 DESC
+            """,
+            (item_ids, item_ids)
         ).fetchall():
-            pickup_tasks_by_item[row["supplier_inventory_item_id"]] = row
+            # the first task when one pickup went to several workers
+            pickup_tasks_by_item[row["item_id"]] = row
     except Exception as e:
         conn.rollback()
         print("Pickup task lookup failed:", e)
@@ -14803,9 +15087,11 @@ def project_materials(project_id):
             conn.rollback()
             print("Unassigned stock lookup failed:", e)
             entry["free_stock"] = []
+    pickup_groups = pickup_list_groups(conn)
     conn.close()
     return render_template(
         "materials.html",
+        pickup_groups=pickup_groups,
         project=project,
         materials=materials,
         rooms=rooms,
@@ -18093,8 +18379,9 @@ def room(room_id):
         (room_id,)
     ).fetchall()
     catalog = part_catalog_options(conn)
+    pickup_groups = pickup_list_groups(conn)
     conn.close()
-    return render_template("room.html", room=room, project=project, rooms=project_rooms, notes=notes, tasks=tasks,
+    return render_template("room.html", pickup_groups=pickup_groups, room=room, project=project, rooms=project_rooms, notes=notes, tasks=tasks,
                            room_inventory=room_inventory, users=users, suppliers=suppliers, part_catalog=catalog,
                            today=local_now().date().isoformat(),
                            status_options=INVENTORY_STATUS_LABELS,
@@ -19027,6 +19314,31 @@ def create_global_task():
                 "room_name": pickup_item.get("room_name") or "Project general",
             }
 
+    # Coming from the Pickup List: every material waiting for this supplier.
+    pickup_list_supplier_id = request.args.get("pickup_list", type=int)
+    pickup_list_prefill = []
+    if pickup_list_supplier_id and request.method == "GET":
+        for group in pickup_list_groups(conn):
+            if group["supplier_id"] != pickup_list_supplier_id:
+                continue
+            selected_supplier_id = pickup_list_supplier_id
+            for row in group["rows"]:
+                selected_project_id = selected_project_id or row.get("project_id")
+                pickup_list_prefill.append({
+                    "inventory_item_id": row["id"],
+                    "pickup_date": local_now().date().isoformat(),
+                    "pickup_time": "",
+                    "quantity": row.get("quantity") or 1,
+                    "item_name": row.get("item_name") or "",
+                    "brand": row.get("brand") or "",
+                    "model": row.get("item_model") or "",
+                    "project_id": row.get("project_id") or "",
+                    "project_name": row.get("project_name") or "",
+                    "room_id": row.get("room_id") or "",
+                    "room_name": row.get("room_name") or "Project general",
+                    "purchase_note": row.get("note") or "",
+                })
+
     prefill_material_id = request.args.get("prefill_material_id", type=int)
     if prefill_material_id and request.method == "GET":
         # Direct single-item link (e.g. an older bookmark): fold it into the
@@ -19320,6 +19632,8 @@ def create_global_task():
                 flash(material_error + " No tasks were created - fix the material and try again.")
                 return redirect(url_for("create_global_task"))
         conn.commit()
+        if supplier_inventory_items and created_tasks:
+            drop_from_pickup_list([item["id"] for item in supplier_inventory_items])
         if not supplier_mode and created_tasks:
             # Those materials are now attached to the new task - don't let them
             # linger in the cart and accidentally show up on the next task.
@@ -19362,6 +19676,7 @@ def create_global_task():
         selected_room_id=selected_room_id,
         selected_supplier_id=selected_supplier_id,
         pickup_prefill=pickup_prefill,
+        pickup_list_prefill=pickup_list_prefill,
         material_prefill_list=material_prefill_list,
         phases_by_project=phases_by_project
     )

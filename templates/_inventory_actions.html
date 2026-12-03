@@ -25,6 +25,27 @@
     </div>
 </div>
 
+<div class="cartAddOverlay" id="pickupAddOverlay" hidden>
+    <div class="cartAddModal">
+        <h3 style="margin-top:0" id="pickupAddTitle">Add to Pickup List</h3>
+        <form method="post" action="{{ url_for('add_to_pickup_list') }}" id="pickupAddForm">
+            <input type="hidden" name="next" value="{{ request.full_path }}">
+            <input type="hidden" name="inventory_item_id" id="pickupAddItemId">
+            <label>Supplier</label>
+            <select name="supplier_id" id="pickupAddSupplier" required>
+                <option value="">Choose the supplier to pick it up from</option>
+                {% for s in suppliers %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
+            </select>
+            <label>Note for the pickup (optional)</label>
+            <input name="comment" id="pickupAddComment" maxlength="120" placeholder="Colour, spec, order number...">
+            <div style="display:flex;gap:10px;margin-top:12px">
+                <button type="submit" style="flex:1;margin:0">Add to Pickup List</button>
+                <button type="button" class="btn-secondary" id="pickupAddCancelBtn" style="flex:0 0 auto;margin:0">Cancel</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <div class="cartAddOverlay" id="locationAddOverlay" hidden>
     <div class="cartAddModal">
         <h3 style="margin-top:0">Add a Place</h3>
@@ -80,7 +101,9 @@
 .bomTable select{min-height:32px;padding:5px 8px;font-size:12.5px;margin:0;width:auto;max-width:100%}
 .bomTable .locationSelect{min-width:122px}
 .bomTable .inventoryActionSelect{min-width:150px}
+.inventoryDeleteOption{color:#b91c1c;font-weight:700}
 .bomTable .statusBadge{padding:5px 9px;font-size:12.5px}
+.bomTable .bomRoom{font-weight:700;min-width:110px}
 .bomTable form{margin:0}
 .inventoryTable th,.inventoryTable td{border:1px solid var(--border);padding:10px;text-align:left;vertical-align:top}.inventoryTable th{background:#eef2f7}
 .inventory-available{background:#dcfce7}.inventory-used{background:#fee2e2}.inventory-needs_purchase{background:#ffedd5}.inventory-picked_up{background:#dbeafe}.inventory-ordered{background:#eef2ff}.inventory-purchased_waiting_arrival{background:#e0f2fe}.inventory-unavailable{background:#f1f5f9}.inventory-backordered{background:#fef3c7}.inventory-delivered_to_customer{background:#ccfbf1}
@@ -91,6 +114,7 @@
 .locationFixed{display:inline-flex;border:1px dashed var(--border);border-radius:8px;padding:6px 10px;background:transparent;color:var(--muted);font-weight:700;font-size:12.5px;line-height:1.2}
 .inTaskCartNote{display:inline-block;margin-top:6px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.03em;background:#dbeafe;color:#1d4ed8;border-radius:999px;padding:3px 9px}
 .inOrderCartNote{background:#fef3c7;color:#b45309}
+.inPickupListNote{background:#ccfbf1;color:#0f766e}
 .onOrderNote{background:#dbeafe;color:#1d4ed8;text-decoration:none;margin-left:6px}
 .onOrderNote:hover{text-decoration:underline}
 .bomEditLink{width:auto!important;min-height:0!important;margin:0 0 0 8px!important;padding:2px 8px!important;vertical-align:middle;
@@ -180,8 +204,33 @@ const cartAddCancelBtn = document.getElementById("cartAddCancelBtn");
 
 document.querySelectorAll(".inventoryActionSelect").forEach(select => {
     select.addEventListener("change", () => {
+        if (select.value === "__delete_item__") {
+            select.value = select.dataset.currentStatus || "";
+            const order = select.dataset.orderNumber;
+            const ask = "Delete " + (select.dataset.itemName || "this material") + " from this project? This cannot be undone."
+                + (order ? "\n\nIt is on order " + order + ". The order itself is not changed." : "");
+            if (select.dataset.deleteUrl && confirm(ask)) {
+                select.form.action = select.dataset.deleteUrl;
+                submitInventoryForm(select.form);
+            }
+            return;
+        }
         if (select.value === "__create_pickup_task__") {
-            window.location.href = select.dataset.pickupUrl;
+            const ov = document.getElementById("pickupAddOverlay");
+            if (ov) {
+                document.getElementById("pickupAddItemId").value = select.dataset.itemId || "";
+                document.getElementById("pickupAddTitle").textContent = "Pick up " + (select.dataset.itemName || "material");
+                document.getElementById("pickupAddComment").value = "";
+                // the line's own supplier, or the one picked last time
+                const sup = document.getElementById("pickupAddSupplier");
+                let last = "";
+                try { last = sessionStorage.getItem("pickupSupplier") || ""; } catch (e) {}
+                sup.value = select.dataset.supplierId || last;
+                if (sup.selectedIndex < 0) sup.value = "";
+                ov.hidden = false;
+                document.body.style.overflow = "hidden";
+                if (!sup.value) sup.focus();
+            }
             select.value = select.dataset.currentStatus || "";
             return;
         }
@@ -219,6 +268,36 @@ document.querySelectorAll(".inventoryActionSelect").forEach(select => {
         submitInventoryForm(select.form);
     });
 });
+
+// Pickup List: after adding, come back to the same line so the next one is one click away.
+const pickupAddOverlay = document.getElementById("pickupAddOverlay");
+function closePickupAdd() {
+    if (!pickupAddOverlay) return;
+    pickupAddOverlay.hidden = true;
+    document.body.style.overflow = "";
+}
+if (pickupAddOverlay) {
+    document.getElementById("pickupAddCancelBtn").addEventListener("click", closePickupAdd);
+    pickupAddOverlay.addEventListener("click", e => { if (e.target === pickupAddOverlay) closePickupAdd(); });
+    document.getElementById("pickupAddForm").addEventListener("submit", () => {
+        const id = document.getElementById("pickupAddItemId").value;
+        const line = document.querySelector('.inventoryActionSelect[data-item-id="' + id + '"]');
+        try {
+            sessionStorage.setItem("pickupSupplier", document.getElementById("pickupAddSupplier").value);
+            if (line) sessionStorage.setItem("pickupLine", JSON.stringify({id: id, top: line.getBoundingClientRect().top}));
+        } catch (e) {}
+    });
+    window.addEventListener("load", () => {
+        let saved = null;
+        try {
+            saved = JSON.parse(sessionStorage.getItem("pickupLine") || "null");
+            sessionStorage.removeItem("pickupLine");
+        } catch (e) {}
+        // only when it was really added; otherwise stay at the top, where the message is
+        const line = saved && document.querySelector('.inventoryActionSelect[data-in-pickup-list][data-item-id="' + saved.id + '"]');
+        if (line) window.scrollBy({top: line.getBoundingClientRect().top - saved.top, behavior: "instant"});
+    });
+}
 
 const orderAddOverlay = document.getElementById("orderAddOverlay");
 const orderAddCancelBtn = document.getElementById("orderAddCancelBtn");

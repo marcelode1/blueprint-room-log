@@ -6,6 +6,8 @@
     <a class="btn-link" href="{{ url_for('inventory', project_id=project.id) }}">Open Main Inventory</a>
 </div>
 
+{% if can_edit_inventory() %}{% include "_pickup_list.html" %}{% endif %}
+
 {% if can_edit_inventory() and po_cart %}
 <div class="card orderCartCard">
     <h3>Order Cart <span class="orderCartCount">{{ po_cart|length }} item{{ '' if po_cart|length == 1 else 's' }}</span></h3>
@@ -143,6 +145,7 @@
     {# the project's whole BOM - the very same table as the one inside a room #}
     {% set bom_items = materials %}
     {% set bom_table_class = 'roomBomTable' %}
+    {% set bom_show_room = true %}
     {% include "_bom_table.html" %}
 </div>
 

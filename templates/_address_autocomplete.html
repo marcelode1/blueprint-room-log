@@ -4,11 +4,13 @@
    them gets the whole address on one line. In a textarea only the line being
    typed is looked up and replaced. #}
 <style>
-.addrSuggest{position:fixed;z-index:6000;background:var(--card,#fff);color:var(--text,#0f172a);border:1px solid var(--border,#cbd5e1);border-radius:8px;box-shadow:0 10px 28px rgba(15,23,42,.18);overflow:hidden;max-height:320px;overflow-y:auto}
+.addrSuggest{position:fixed;z-index:6000;background:var(--card,#fff);color:var(--text,#0f172a);border:1px solid var(--border,#cbd5e1);border-radius:8px;box-shadow:0 10px 28px rgba(15,23,42,.18);overflow:hidden;max-height:460px;overflow-y:auto}
 .addrSuggest[hidden]{display:none!important}
 .addrSuggestItem{display:block;width:100%;min-height:0;margin:0;padding:9px 12px;border:0;border-radius:0;background:transparent;color:inherit;font:inherit;font-size:14px;font-weight:600;text-align:left;cursor:pointer;white-space:normal;line-height:1.3}
 .addrSuggestItem small{display:block;font-weight:400;color:var(--muted,#64748b);font-size:12px}
 .addrSuggestItem:hover,.addrSuggestItem.active{background:rgba(14,165,233,.14)}
+.addrSuggestItem.confirmed::before{content:"\2713";float:right;color:#15803d;font-weight:800;margin-left:8px}
+.addrSuggestHead{padding:7px 12px 4px;font-size:11px;font-weight:700;color:var(--muted,#64748b);border-top:1px solid var(--border,#e2e8f0)}
 .addrSuggestNote{padding:6px 12px;font-size:11px;color:var(--muted,#64748b);border-top:1px solid var(--border,#e2e8f0)}
 </style>
 <script>
@@ -48,6 +50,7 @@
         box.style.left=Math.max(4,r.left)+"px";
         box.style.width=Math.max(r.width,280)+"px";
         const below=innerHeight-r.bottom;
+        box.style.maxHeight=Math.max(200,Math.min(460,(below<200&&r.top>below?r.top:below)-12))+"px";
         if(below<200&&r.top>below){
             box.style.top="";
             box.style.bottom=(innerHeight-r.top+2)+"px";
@@ -66,10 +69,19 @@
         items=list;
         active=-1;
         if(!list.length&&!message){hide();return;}
+        const anyConfirmed=list.some(item=>item.confirmed);
+        let headed=false;
         list.forEach((item,i)=>{
+            if(anyConfirmed&&!item.confirmed&&!headed){
+                headed=true;
+                const h=document.createElement("div");
+                h.className="addrSuggestHead";
+                h.textContent="Same street in other cities \u2014 house number not confirmed";
+                box.appendChild(h);
+            }
             const b=document.createElement("button");
             b.type="button";
-            b.className="addrSuggestItem";
+            b.className="addrSuggestItem"+(item.confirmed?" confirmed":"");
             b.setAttribute("role","option");
             const cut=item.label.indexOf(", ");
             b.textContent=cut>0?item.label.slice(0,cut):item.label;
@@ -80,7 +92,7 @@
         });
         const note=document.createElement("div");
         note.className="addrSuggestNote";
-        note.textContent=message||(provider==="google"?"Powered by Google":"Addresses © OpenStreetMap contributors — check the house number");
+        note.textContent=message||(provider==="google"?"Powered by Google":(anyConfirmed?"\u2713 real address (US Census). ":"Check the house number. ")+"Add the city to narrow the list. Streets \u00a9 OpenStreetMap contributors");
         box.appendChild(note);
         if(!box.parentNode)document.body.appendChild(box);
         box.hidden=false;
@@ -105,6 +117,19 @@
                 if(res.ok&&!data.error)full=data;
             }catch(err){}
             session=newSession();
+        }
+        else if(!item.confirmed&&provider!=="google"&&item.city){
+            // Not a confirmed house: ask for the ZIP code of this number in this city.
+            try{
+                const stop=new AbortController();
+                setTimeout(()=>stop.abort(),4000);
+                const res=await fetch("/address-check?"+new URLSearchParams({street:item.street,city:item.city,state:item.state||""}),{credentials:"same-origin",signal:stop.signal});
+                const data=await res.json();
+                if(data.confirmed){
+                    full=Object.assign({},item,{zip:data.zip});
+                    full.label=[item.street,item.city,[item.state,data.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+                }
+            }catch(err){}
         }
         const city=target(el,"city"),state=target(el,"state"),zip=target(el,"zip");
         const split=city||state||zip;
@@ -141,16 +166,16 @@
                 const res=await fetch("/address-suggest?"+new URLSearchParams({q,s:session,url_only:1}),{credentials:"same-origin"});
                 if(!res.ok)throw new Error("lookup");
                 const info=await res.json();
-                data=info.fallback_url?await askFromBrowser(q,info.fallback_url):info;
+                data=info.fallback_urls?await askFromBrowser(q,info.fallback_urls):info;
             }else{
                 const res=await fetch("/address-suggest?"+new URLSearchParams({q,s:session}),{credentials:"same-origin"});
                 if(!res.ok)throw new Error("lookup");
                 data=await res.json();
-                if(data.error&&data.fallback_url){
+                if(data.error&&data.fallback_urls){
                     // The server could not reach the address lookup: ask it from
                     // this browser from now on, and let the server tidy the answer.
                     direct=true;
-                    data=await askFromBrowser(q,data.fallback_url);
+                    data=await askFromBrowser(q,data.fallback_urls);
                 }
             }
             if(!current())return;
@@ -162,8 +187,11 @@
             if(current())show([],"Address lookup is not answering right now. Type the address in full.");
         }
     }
-    async function askFromBrowser(q,url){
-        const raw=await (await fetch(url)).json();
+    async function askFromBrowser(q,urls){
+        const answers=await Promise.allSettled(urls.map(url=>fetch(url).then(r=>r.json())));
+        const good=answers.filter(a=>a.status==="fulfilled"&&a.value&&Array.isArray(a.value.features));
+        if(!good.length)throw new Error("lookup");
+        const raw={features:good.flatMap(a=>a.value.features)};
         const res=await fetch("/address-suggest",{method:"POST",credentials:"same-origin",
             headers:{"Content-Type":"application/json"},body:JSON.stringify({q,data:raw})});
         if(!res.ok)throw new Error("lookup");
