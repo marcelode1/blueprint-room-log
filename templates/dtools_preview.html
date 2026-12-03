@@ -32,6 +32,7 @@
                     <th>Qty</th>
                     <th>Unit Price</th>
                     <th>Category</th>
+                    <th>Phase</th>
                     <th>D-Tools Location</th>
                     <th>Matched Room</th>
                 </tr>
@@ -46,11 +47,12 @@
                     <td>{{ item.quantity }}</td>
                     <td>{{ format_invoice_money(item.unit_price) if item.unit_price is not none else '-' }}</td>
                     <td>{{ item.category or '-' }}</td>
+                    <td>{{ item.phase or '-' }}</td>
                     <td>{{ item.location or '-' }}</td>
                     <td>{{ item.matched_room_name or 'Project general' }}</td>
                 </tr>
             {% else %}
-                <tr><td colspan="9">No usable D-Tools items were found. Try a different endpoint path or ID.</td></tr>
+                <tr><td colspan="10">No usable D-Tools items were found. Try a different endpoint path or ID.</td></tr>
             {% endfor %}
             </tbody>
         </table>

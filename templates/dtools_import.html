@@ -176,7 +176,7 @@
                             {% if item.get('description') %}<span class="muted dtoolsSmall">{{ item.get('description') }}</span>{% endif %}
                         </td>
                         <td>{{ item.get('brand') or '-' }}{% if item.get('model') %}<span class="muted dtoolsSmall">{{ item.get('model') }}</span>{% endif %}</td>
-                        <td>{{ item.get('location') or '-' }}</td>
+                        <td>{{ item.get('location') or '-' }}{% if item.get('phase') %}<span class="muted dtoolsSmall">Phase: {{ item.get('phase') }}</span>{% endif %}</td>
                         <td>{{ format_invoice_money(item.get('unit_price') or 0) }}</td>
                     </tr>
                     {% endfor %}

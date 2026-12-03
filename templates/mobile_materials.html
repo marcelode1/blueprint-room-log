@@ -45,11 +45,13 @@
 
 <div class="card">
     <h3>Items</h3>
+    {% set phase_items = materials %}
+    {% include "_phase_filter.html" %}
     {% for m in materials %}
-        <div class="card inventoryCard inventory-{{ m.status }}">
+        <div class="card inventoryCard inventory-{{ m.status }}" data-phase-row="{{ m.phase or '' }}">
             <strong>{{ m.item_name }}</strong>
             <p><strong>Date:</strong> {{ m.item_date }}<br><strong>Qty:</strong> {{ m.quantity }}</p>
-            <p><strong>Model #:</strong> {{ m.item_model or '-' }}<br><strong>Brand:</strong> {{ m.brand or '-' }}</p>
+            <p><strong>Model #:</strong> {{ m.item_model or '-' }}<br><strong>Brand:</strong> {{ m.brand or '-' }}{% if m.phase %}<br><strong>Phase:</strong> {{ m.phase }}{% endif %}</p>
             {% if m.supplier_name %}<p><strong>Supplier:</strong> {{ m.supplier_name }}{% if m.supplier_address %}<br><a target="_blank" href="{{ maps_directions_url(m.supplier_address) }}">Open Supplier Route</a>{% endif %}</p>{% endif %}
             <p><strong>Condition:</strong> {{ inventory_condition_label(m.item_condition) }}</p>
             {% set fixed_location = inventory_fixed_location(m.status) %}

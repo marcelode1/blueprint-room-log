@@ -1,0 +1,54 @@
+{# Show one D-Tools phase at a time. Put above any list whose rows carry
+   data-phase-row; nothing is shown until something in the list has a phase. #}
+{% set phase_names = [] %}
+{% set phase_blank = [] %}
+{% for i in phase_items %}
+    {% set p = (i.phase or '')|trim %}
+    {% if not p %}{% set _ = phase_blank.append(1) %}{% elif p not in phase_names %}{% set _ = phase_names.append(p) %}{% endif %}
+{% endfor %}
+{% if phase_names %}
+<div class="phaseFilterBar">
+    <label>Phase</label>
+    <select class="phaseFilter" data-no-search="1">
+        <option value="">All phases</option>
+        {% for p in material_phase_options(phase_names) if p in phase_names %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
+        {% if phase_blank %}<option value="__none__">Unassigned</option>{% endif %}
+    </select>
+    <span class="phaseFilterCount muted"></span>
+</div>
+<style>
+.phaseFilterBar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.phaseFilterBar label{margin:0}.phaseFilterBar select{width:auto;min-width:180px;margin:0}
+.phaseHidden{display:none!important}
+@media(max-width:760px){.phaseFilterBar select{flex:1 1 100%;width:100%}}
+</style>
+<script>
+(function(){
+    const select = document.querySelector(".phaseFilter");
+    const count = document.querySelector(".phaseFilterCount");
+    if (!select) return;
+    // kept while you work, so saving an action does not reset the list
+    const key = "projectonusPhase:" + location.pathname;
+    function apply(){
+        let shown = 0, total = 0;
+        document.querySelectorAll("[data-phase-row]").forEach(row => {
+            const value = row.dataset.phaseRow.trim();
+            const hit = !select.value || (select.value === "__none__" ? !value : value === select.value);
+            row.classList.toggle("phaseHidden", !hit);
+            if (row.classList.contains("bomEditRow")) return;
+            total += 1; if (hit) shown += 1;
+        });
+        count.textContent = select.value ? shown + " of " + total + " items" : "";
+    }
+    select.addEventListener("change", () => { try { sessionStorage.setItem(key, select.value); } catch (e) {} apply(); });
+    function restore(){
+        let saved = "";
+        try { saved = sessionStorage.getItem(key) || ""; } catch (e) {}
+        if ([...select.options].some(o => o.value === saved)) select.value = saved;
+        apply();
+    }
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", restore); else restore();
+    window.addEventListener("pageshow", restore);
+})();
+</script>
+{% endif %}

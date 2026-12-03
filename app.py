@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-03 V5"
+APP_BUILD = "2026-12-03 V6"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -1300,6 +1300,11 @@ def init_db():
         "ALTER TABLE projects ADD COLUMN IF NOT EXISTS progress_upcoming TEXT",
         "ALTER TABLE projects ADD COLUMN IF NOT EXISTS progress_open TEXT",
         "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS po_id INTEGER REFERENCES purchase_orders(id) ON DELETE SET NULL",
+        # The D-Tools phase (Rough-In, Trim...). Empty (NULL) means never set, so an
+        # import may fill it; '' means someone chose Unassigned and it stays that way.
+        "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS phase TEXT",
+        # earlier imports kept the phase as text inside the location detail
+        "UPDATE inventory_items SET phase = trim(split_part(split_part(location_detail, 'Phase: ', 2), ';', 1)) WHERE phase IS NULL AND dtools_cloud_source_id = 'dtools_cloud' AND strpos(location_detail, 'Phase: ') > 0 AND trim(split_part(split_part(location_detail, 'Phase: ', 2), ';', 1)) <> ''",
         "CREATE TABLE IF NOT EXISTS part_catalog (id SERIAL PRIMARY KEY, item_name TEXT NOT NULL, item_model TEXT, part_number TEXT, brand TEXT, category TEXT, description TEXT, unit_price DOUBLE PRECISION, unit_cost DOUBLE PRECISION, taxable BOOLEAN, item_type TEXT NOT NULL DEFAULT 'part', is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TEXT NOT NULL, updated_at TEXT)",
         "ALTER TABLE part_catalog ADD COLUMN IF NOT EXISTS part_number TEXT",
         "ALTER TABLE part_catalog ADD COLUMN IF NOT EXISTS unit_cost DOUBLE PRECISION",
@@ -4285,6 +4290,19 @@ INVENTORY_STATUS_LOCATION = {
 }
 
 
+# The phases D-Tools starts with, in the order the work happens.
+MATERIAL_PHASES = ["Material Ordering", "Rough-In", "Trim", "Finish"]
+
+
+def material_phase_options(extra=()):
+    """The usual phases, then any others already used in this list."""
+    known = {p.lower() for p in MATERIAL_PHASES}
+    others = {(p or "").strip() for p in extra}
+    others = sorted((p for p in others if p and p.lower() not in known), key=str.lower)
+    used = {(p or "").strip().lower(): (p or "").strip() for p in extra}
+    return [used.get(p.lower(), p) for p in MATERIAL_PHASES] + others
+
+
 def inventory_fixed_location(status):
     """The Located text a status dictates, or "" when the user picks the place."""
     return INVENTORY_STATUS_LOCATION.get((status or "").strip(), "")
@@ -5806,6 +5824,47 @@ def dtools_build_location_map(payload):
     return location_map
 
 
+def dtools_build_name_map(payload, list_keys):
+    """Map an id -> its name for a list that D-Tools sends beside the items,
+    such as `phases` or `systems`. Items only carry the id."""
+    name_map = {}
+
+    def walk(obj):
+        if isinstance(obj, dict):
+            for key, value in obj.items():
+                if normalize_lookup_key(key) in list_keys and isinstance(value, list):
+                    for row in value:
+                        if isinstance(row, dict) and row.get("id") is not None and row.get("name"):
+                            name_map[str(row["id"])] = str(row["name"]).strip()
+                walk(value)
+        elif isinstance(obj, list):
+            for child in obj:
+                walk(child)
+
+    walk(payload)
+    return name_map
+
+
+def dtools_named_field(item, field, name_map):
+    """The item's own phase (or system): its name, or its id looked up. A name
+    deeper inside the item belongs to the catalog product, so it comes last."""
+    has_id_field = False
+    for key, value in item.items():
+        key_norm = normalize_lookup_key(key)
+        if key_norm in (field, field + "name"):
+            if isinstance(value, dict):
+                value = value.get("name") or name_map.get(str(value.get("id")), "")
+            if dtools_scalar(value):
+                text = str(value).strip()
+                return name_map.get(text, text) if text.isdigit() else text
+        elif key_norm == field + "id":
+            has_id_field = True
+            if value is not None and str(value) in name_map:
+                return name_map[str(value)]
+    # an empty id means Unassigned in D-Tools
+    return "" if has_id_field else dtools_pick(item, [field, field + "Name"])
+
+
 def dtools_is_client_supplied(item):
     """Detect D-Tools items the customer provides themselves (owner furnished /
     client supplied). D-Tools exports this under different key names depending on
@@ -5849,7 +5908,7 @@ def dtools_is_client_supplied(item):
     return False
 
 
-def dtools_normalize_material(item, index, external_ref, resolved_location=""):
+def dtools_normalize_material(item, index, external_ref, resolved_location="", phase_map=None, system_map=None):
     item_type = dtools_pick(item, ["itemType", "type", "category", "categoryName", "lineType"])
     type_text = item_type.lower()
     name = dtools_pick(item, ["itemName", "productName", "product", "name", "description", "shortDescription", "model", "partNumber"])
@@ -5863,8 +5922,10 @@ def dtools_normalize_material(item, index, external_ref, resolved_location=""):
     brand = dtools_pick(item, ["manufacturer", "manufacturerName", "brand", "brandName", "vendor", "vendorName"])
     model = dtools_pick(item, ["model", "modelNumber", "partNumber", "manufacturerPartNumber", "sku"])
     location = dtools_pick(item, ["location", "locationName", "room", "roomName", "sublocation", "subLocation", "area", "areaName"]) or (resolved_location or "")
-    system = dtools_pick(item, ["system", "systemName"])
-    phase = dtools_pick(item, ["phase", "phaseName"])
+    system = dtools_named_field(item, "system", system_map or {})
+    phase = dtools_named_field(item, "phase", phase_map or {})
+    if phase.lower() == "unassigned":
+        phase = ""
     category = dtools_pick(item, ["category", "categoryName"])
     description = dtools_pick(item, ["description", "longDescription", "shortDescription", "notes", "comment"])
     unit_price = dtools_money(dtools_pick(item, ["unitPrice", "price", "sellPrice", "salePrice", "clientPrice", "msrp"]))
@@ -5894,13 +5955,15 @@ def dtools_normalize_material(item, index, external_ref, resolved_location=""):
 
 def dtools_extract_materials(payload, external_ref):
     location_map = dtools_build_location_map(payload)
+    phase_map = dtools_build_name_map(payload, ("phases", "projectphases", "quotephases"))
+    system_map = dtools_build_name_map(payload, ("systems", "projectsystems", "quotesystems"))
     materials = []
     for index, item in enumerate(dtools_collect_item_candidates(payload), start=1):
         resolved_location = ""
         location_id = item.get("locationId") if isinstance(item, dict) else None
         if location_id is not None:
             resolved_location = location_map.get(str(location_id), "")
-        material = dtools_normalize_material(item, index, external_ref, resolved_location)
+        material = dtools_normalize_material(item, index, external_ref, resolved_location, phase_map, system_map)
         if material:
             materials.append(material)
     return materials
@@ -5930,6 +5993,7 @@ def import_dtools_materials(conn, project_id, external_ref, payload):
     unmatched_rooms = 0
     rooms_created = 0
     client_supplied_count = 0
+    phases_filled = 0
     now = utc_now_iso()
 
     # Create any D-Tools location that does not already exist as a room in this
@@ -5977,7 +6041,7 @@ def import_dtools_materials(conn, project_id, external_ref, payload):
             continue
         exists = conn.execute(
             """
-            SELECT id FROM inventory_items
+            SELECT id, phase FROM inventory_items
             WHERE project_id = %s
               AND dtools_cloud_project_ref = %s
               AND dtools_cloud_item_id = %s
@@ -5986,6 +6050,10 @@ def import_dtools_materials(conn, project_id, external_ref, payload):
         ).fetchone()
         if exists:
             skipped += 1
+            # already here: only a phase that was never set is filled in
+            if material.get("phase") and exists.get("phase") is None:
+                conn.execute("UPDATE inventory_items SET phase = %s WHERE id = %s", (material["phase"][:120], exists["id"]))
+                phases_filled += 1
             continue
 
         room_id = match_dtools_room(room_lookup, material.get("location"))
@@ -6009,8 +6077,8 @@ def import_dtools_materials(conn, project_id, external_ref, payload):
         conn.execute(
             """
             INSERT INTO inventory_items
-            (item_date, quantity, item_name, item_model, brand, part_catalog_id, item_condition, location_type, location_detail, project_id, room_id, status, added_by, used_note, dtools_cloud_source_id, dtools_cloud_item_id, dtools_cloud_project_ref, created_at, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            (item_date, quantity, item_name, item_model, brand, part_catalog_id, item_condition, location_type, location_detail, project_id, room_id, status, added_by, used_note, phase, dtools_cloud_source_id, dtools_cloud_item_id, dtools_cloud_project_ref, created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 local_now().date().isoformat(),
@@ -6027,6 +6095,7 @@ def import_dtools_materials(conn, project_id, external_ref, payload):
                 item_status,
                 session.get("user_id"),
                 used_note,
+                (material.get("phase") or "")[:120] or None,
                 "dtools_cloud",
                 material["source_item_id"],
                 external_ref,
@@ -6042,7 +6111,7 @@ def import_dtools_materials(conn, project_id, external_ref, payload):
         "UPDATE projects SET dtools_cloud_project_ref = %s WHERE id = %s",
         (external_ref, project_id)
     )
-    return {"found": len(materials), "imported": imported, "catalog_saved": catalog_saved, "services_saved": services_saved, "skipped": skipped, "unmatched_rooms": unmatched_rooms, "rooms_created": rooms_created, "client_supplied": client_supplied_count}
+    return {"found": len(materials), "imported": imported, "catalog_saved": catalog_saved, "services_saved": services_saved, "skipped": skipped, "unmatched_rooms": unmatched_rooms, "rooms_created": rooms_created, "client_supplied": client_supplied_count, "phases_filled": phases_filled}
 
 
 def find_matching_project(conn, project_info, external_ref):
@@ -6796,6 +6865,7 @@ def utility_processor():
         inventory_status_label=inventory_status_label,
         inventory_location_label=inventory_location_label,
         inventory_fixed_location=inventory_fixed_location,
+        material_phase_options=material_phase_options,
         format_install_minutes=format_install_minutes,
         po_status_label=po_status_label,
         supplier_task_status_options=SUPPLIER_TASK_STATUS_LABELS,
@@ -14985,6 +15055,11 @@ def edit_inventory_item(item_id):
     item_model = (request.form.get("item_model") or "").strip()
     brand = (request.form.get("brand") or "").strip()
     note = (request.form.get("used_note") or "").strip()
+    phase = item.get("phase")
+    if "phase" in request.form:
+        chosen_phase = (request.form.get("phase") or "").strip()[:120]
+        if chosen_phase != (phase or ""):
+            phase = chosen_phase
     # Anything typed on a BOM line belongs in Items & Catalog as well, the same
     # way invoice and proposal lines do, so the next job can reuse it.
     catalog_id = item.get("part_catalog_id")
@@ -14998,12 +15073,12 @@ def edit_inventory_item(item_id):
         """
         UPDATE inventory_items
         SET item_name = %s, item_model = %s, brand = %s, quantity = %s,
-            item_condition = %s, room_id = %s, used_note = %s,
+            item_condition = %s, room_id = %s, used_note = %s, phase = %s,
             part_catalog_id = %s, updated_at = %s
         WHERE id = %s
         """,
         (
-            item_name, item_model, brand, quantity, condition, room_id, note,
+            item_name, item_model, brand, quantity, condition, room_id, note, phase,
             catalog_id, utc_now_iso(), item_id,
         )
     )
@@ -15284,6 +15359,8 @@ def import_dtools_inventory(project_id):
             message += f" {result['services_saved']} service/labor item(s) saved to Parts / Services."
         if result["skipped"]:
             message += f" {result['skipped']} duplicate item(s) skipped (already imported)."
+        if result.get("phases_filled"):
+            message += f" {result['phases_filled']} of them got the phase they were missing."
         if result["unmatched_rooms"]:
             message += f" {result['unmatched_rooms']} item(s) did not match a room name and were placed in Project general."
         if result["found"] == 0:

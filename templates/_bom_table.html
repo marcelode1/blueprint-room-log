@@ -4,11 +4,14 @@
 {% set prefix = bom_edit_prefix|default('bomEdit') %}
 {# a room's own list is all one room, so only the project's list names it #}
 {% set show_room = bom_show_room|default(false) %}
-{% set span = 6 + (1 if can_edit else 0) + (1 if show_room else 0) %}
+{% set span = 7 + (1 if can_edit else 0) + (1 if show_room else 0) %}
 {% set cart_item_ids = task_cart|default([])|map(attribute='inventory_item_id')|list %}
 {% set pickup_list_ids = [] %}
 {% for g in pickup_groups|default([]) %}{% for c in g.rows %}{% set _ = pickup_list_ids.append(c.id) %}{% endfor %}{% endfor %}
 {% set po_cart_item_ids = po_cart|default([])|map(attribute='inventory_item_id')|list %}
+{% set phase_items = bom_items %}
+{% include "_phase_filter.html" %}
+{% set phase_choices = material_phase_options(bom_items|map(attribute='phase')|list) %}
 <div class="inventoryWrap">
     <table class="inventoryTable bomTable {{ bom_table_class|default('') }}">
         <thead>
@@ -18,6 +21,7 @@
                 <th>Qty</th>
                 <th>Model #</th>
                 <th>Brand</th>
+                <th>Phase</th>
                 <th>Status</th>
                 <th>Located</th>
                 {% if can_edit %}<th>Action</th>{% endif %}
@@ -25,12 +29,13 @@
         </thead>
         <tbody>
         {% for item in bom_items %}
-            <tr class="inventoryStatus inventory-{{ item.status }}">
+            <tr class="inventoryStatus inventory-{{ item.status }}" data-phase-row="{{ item.phase or '' }}">
                 <td><strong>{{ item.item_name }}</strong>{% if can_edit %}<button type="button" class="bomEditLink" data-edit-row="{{ prefix }}{{ item.id }}">Edit</button>{% endif %}{% if item.used_note %}<p class="muted">{{ item.used_note }}</p>{% endif %}</td>
                 {% if show_room %}<td class="bomRoom">{{ item.room_name or 'Project general' }}</td>{% endif %}
                 <td>{{ item.quantity }}</td>
                 <td>{{ item.item_model or '-' }}</td>
                 <td>{{ item.brand or '-' }}</td>
+                <td>{{ item.phase or '-' }}</td>
                 <td><span class="statusBadge">{{ inventory_status_label(item.status) }}</span>{% if item.used_by_name %}<br><span class="muted">By {{ item.used_by_name }}</span>{% endif %}</td>
                 <td>
                     {# Where it is follows what has happened to it: until it is in
@@ -93,7 +98,7 @@
                 {% endif %}
             </tr>
             {% if can_edit %}
-            <tr class="bomEditRow" id="{{ prefix }}{{ item.id }}" hidden>
+            <tr class="bomEditRow" id="{{ prefix }}{{ item.id }}" data-phase-row="{{ item.phase or '' }}" hidden>
                 <td colspan="{{ span }}">
                     <form method="post" action="{{ url_for('edit_inventory_item', item_id=item.id) }}" class="bomEditForm">
                         <input type="hidden" name="next" value="{{ request.full_path }}">
@@ -109,6 +114,13 @@
                                     <option value="">Project general</option>
                                     {% for r in rooms %}
                                         <option value="{{ r.id }}" {% if item.room_id == r.id %}selected{% endif %}>{{ r.name }}</option>
+                                    {% endfor %}
+                                </select></div>
+                            <div><label>Phase</label>
+                                <select name="phase">
+                                    <option value="">Unassigned</option>
+                                    {% for p in phase_choices %}
+                                        <option value="{{ p }}" {% if item.phase == p %}selected{% endif %}>{{ p }}</option>
                                     {% endfor %}
                                 </select></div>
                             <div><label>Condition</label>
