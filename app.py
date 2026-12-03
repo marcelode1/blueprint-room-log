@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-03 V4"
+APP_BUILD = "2026-12-03 V5"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -7236,7 +7236,16 @@ def mobile_room(room_id):
         (room_id, room_id, session.get("user_id"), session.get("role"))
     ).fetchall()
     tasks = load_task_details(conn, tasks, room_id)
-    room_inventory = fetch_inventory_items(conn, {"room_id": room_id}) if can_view_inventory() else []
+    room_inventory = []
+    pickup_tasks_by_item, active_po_by_item = {}, {}
+    if can_view_inventory() and request.method == "GET":
+        try:
+            sync_po_inventory_statuses(conn)
+        except Exception as e:
+            conn.rollback()
+            print("Inventory status sync failed:", e)
+        room_inventory = fetch_inventory_items(conn, {"room_id": room_id})
+        pickup_tasks_by_item, active_po_by_item = inventory_action_context(conn, room_inventory)
 
     if request.method == "POST":
         if not can_add_notes():
@@ -7277,8 +7286,17 @@ def mobile_room(room_id):
         (room_id,)
     ).fetchall()
     catalog = part_catalog_options(conn)
+    suppliers = fetch_suppliers(conn) if can_edit_inventory() else []
+    pickup_groups = pickup_list_groups(conn) if is_main_admin() else []
     conn.close()
-    return render_template("mobile_room.html", room=room, project=project, rooms=rooms, notes=notes, tasks=tasks, room_inventory=room_inventory, part_catalog=catalog, today=local_now().date().isoformat())
+    return render_template("mobile_room.html", room=room, project=project, rooms=rooms, notes=notes, tasks=tasks,
+                           room_inventory=room_inventory, suppliers=suppliers, part_catalog=catalog,
+                           today=local_now().date().isoformat(),
+                           status_options=INVENTORY_STATUS_LABELS,
+                           location_options=inventory_location_options(),
+                           task_cart=get_task_cart(), po_cart=get_po_cart(), pickup_groups=pickup_groups,
+                           pickup_tasks_by_item=pickup_tasks_by_item,
+                           active_po_by_item=active_po_by_item)
 
 
 @app.route("/routes-check")

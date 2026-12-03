@@ -130,6 +130,8 @@
 .bomEditActions{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
 .bomEditActions button{margin:0}
 @media(max-width:760px){.bomEditGrid .bomWide{grid-column:span 1}}
+/* on a phone every button is full width, so the two share the row evenly */
+@media(max-width:760px){.cartAddModal button{flex:1 1 0!important;width:auto!important;min-width:0}}
 </style>
 <script>
 // Edit on a BOM line opens the row underneath it.

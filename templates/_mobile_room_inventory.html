@@ -1,0 +1,87 @@
+{# The room's inventory on a phone: the same lines, places and actions as the
+   table on a computer, one card per material. Making tasks, orders and pickups
+   is for admins, so a worker is only offered what will work for them. #}
+{% set can_edit = can_edit_inventory() %}
+{% set is_admin = is_main_admin() %}
+{% set next_url = url_for('mobile_room', room_id=room.id, tab='inventory') %}
+{% set cart_item_ids = task_cart|map(attribute='inventory_item_id')|list %}
+{% set po_cart_item_ids = po_cart|map(attribute='inventory_item_id')|list %}
+{% set pickup_list_ids = [] %}
+{% for g in pickup_groups %}{% for c in g.rows %}{% set _ = pickup_list_ids.append(c.id) %}{% endfor %}{% endfor %}
+{% for item in room_inventory %}
+    {% set fixed_location = inventory_fixed_location(item.status) %}
+    <div class="roomInventoryItem mInvItem inventory-{{ item.status }}">
+        <strong class="mInvName">{{ item.item_name }}</strong>
+        {% if item.brand or item.item_model %}<p class="muted">{{ item.brand or '' }} {{ item.item_model or '' }}</p>{% endif %}
+        <p><strong>Qty:</strong> {{ '%g'|format(item.quantity or 0) }} &nbsp; <span class="statusBadge">{{ inventory_status_label(item.status) }}</span></p>
+        {% if item.used_by_name %}<p class="muted">By {{ item.used_by_name }}</p>{% endif %}
+        {% if item.used_note %}<p class="muted">{{ item.used_note }}</p>{% endif %}
+
+        {% if can_edit and not fixed_location %}
+        <form method="post" action="{{ url_for('update_inventory_location', item_id=item.id) }}">
+            <input type="hidden" name="next" value="{{ next_url }}">
+            <input type="hidden" name="location_detail" value="{{ item.location_detail or '' }}">
+            <label>Located</label>
+            <select name="location_type" class="locationSelect" data-item-id="{{ item.id }}"
+                    data-current-location="{{ item.location_type or 'warehouse' }}">
+                {% for value, label in location_options.items() %}
+                    <option value="{{ value }}" {% if item.location_type == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+                <option value="__add_location__">+ Add a place...</option>
+            </select>
+        </form>
+        {% else %}
+        <p><strong>Located:</strong> {{ fixed_location or inventory_location_label(item.location_type) }}</p>
+        {% endif %}
+
+        {% if can_edit %}
+        <form method="post" action="{{ url_for('update_inventory_status', item_id=item.id) }}">
+            <input type="hidden" name="next" value="{{ next_url }}">
+            <input type="hidden" name="project_id" value="{{ project.id }}">
+            <label>Action</label>
+            <select name="status" class="inventoryActionSelect" data-current-status="{{ item.status }}"
+                    {% if item.id in pickup_list_ids %}data-in-pickup-list="1"{% endif %}
+                    data-item-id="{{ item.id }}" data-item-name="{{ item.item_name }}" data-item-room-id="{{ item.room_id or '' }}"
+                    data-item-qty="{{ item.quantity or 1 }}" data-supplier-id="{{ item.supplier_id or '' }}"
+                    data-supplier-name="{{ item.supplier_name or '' }}"
+                    {% if is_admin %}data-delete-url="{{ url_for('delete_inventory_item', item_id=item.id) }}"{% endif %}
+                    data-order-number="{{ active_po_by_item[item.id].po_number if item.id in active_po_by_item else '' }}">
+                {% for value, label in status_options.items() %}<option value="{{ value }}" {% if item.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                {% if is_admin %}
+                    {% if item.id not in pickup_tasks_by_item and item.id not in pickup_list_ids %}
+                    <option value="__create_pickup_task__">Create a pickup task</option>
+                    {% endif %}
+                    {% if item.id not in cart_item_ids %}
+                    <option value="__create_task_with_material__">Create a Task with this Material</option>
+                    {% endif %}
+                    {% if item.id not in po_cart_item_ids and item.id not in active_po_by_item %}
+                    <option value="__create_an_order__">Create an Order</option>
+                    {% endif %}
+                    <option value="__delete_item__" class="inventoryDeleteOption">Delete</option>
+                {% endif %}
+            </select>
+        </form>
+        {% endif %}
+
+        {% if item.id in active_po_by_item %}
+            {% set apo = active_po_by_item[item.id] %}
+            <span class="inTaskCartNote">{{ apo.po_number }} &middot; {{ po_status_label(apo.status) }}</span>
+        {% endif %}
+        {% if is_admin and item.id in cart_item_ids %}<span class="inTaskCartNote">In Task Cart</span>{% endif %}
+        {% if is_admin and item.id in pickup_list_ids %}<span class="inTaskCartNote inPickupListNote">In Pickup List</span>{% endif %}
+        {% if is_admin and item.id in po_cart_item_ids %}<span class="inTaskCartNote inOrderCartNote">In Order Cart</span>{% endif %}
+        {% if item.id in pickup_tasks_by_item %}
+            {% set pt = pickup_tasks_by_item[item.id] %}
+            <span class="inTaskCartNote">Pickup task {{ pt.task_number or pt.id }} created</span>
+        {% endif %}
+    </div>
+{% else %}
+    <p class="muted">No inventory allocated to this room.</p>
+{% endfor %}
+<style>
+.mInvItem{border:1px solid var(--border);border-radius:12px;padding:14px;margin:12px 0;color:#0f172a}
+.mInvItem p{margin:6px 0 0}.mInvItem .muted{color:#475569}
+.mInvName{display:block;font-size:18px;line-height:1.25;word-break:break-word}
+.mInvItem form{margin:10px 0 0}.mInvItem label{margin:0 0 4px;color:#0f172a}.mInvItem select{margin:0;width:100%}
+.mInvItem .inTaskCartNote{margin:10px 6px 0 0}
+</style>

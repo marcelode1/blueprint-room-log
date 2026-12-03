@@ -21,7 +21,7 @@
     <button type="button" class="mRoomTab" role="tab" data-room-tab="timeline">Timeline</button>
     <button type="button" class="mRoomTab" role="tab" data-room-tab="tasks" data-room-count="{{ tasks|length }}">Tasks<span class="mRoomTabCount">{{ tasks|length }}</span></button>
     {% if show_inventory %}
-    <button type="button" class="mRoomTab" role="tab" data-room-tab="bom" data-room-count="{{ room_inventory|length }}">BOM<span class="mRoomTabCount">{{ room_inventory|length }}</span></button>
+    <button type="button" class="mRoomTab" role="tab" data-room-tab="inventory" data-room-count="{{ room_inventory|length }}">Inventory<span class="mRoomTabCount">{{ room_inventory|length }}</span></button>
     {% endif %}
     <button type="button" class="mRoomTab" role="tab" data-room-tab="notes" data-room-count="{{ notes|length }}">Comments &amp; Pictures<span class="mRoomTabCount">{{ notes|length }}</span></button>
 </div>
@@ -74,21 +74,14 @@
 </section>
 
 {% if show_inventory %}
-<section class="mRoomPanel" data-room-panel="bom" hidden>
+<section class="mRoomPanel" data-room-panel="inventory" hidden>
+{% if is_main_admin() %}{% include "_pickup_list.html" %}{% endif %}
 <div class="card">
     <div class="mRoomPanelHead">
-        <h3>BOM</h3>
-        <a class="btn-link btn-secondary" href="{{ url_for('project_materials', project_id=project.id) }}">Project BOM</a>
+        <h3>Room Inventory</h3>
+        <a class="btn-link btn-secondary" href="{{ url_for('project_materials', project_id=project.id) }}">Open Project Inventory</a>
     </div>
-    {% for item in room_inventory %}
-        <div class="roomInventoryItem mBomItem inventory-{{ item.status }}">
-            <strong>{{ item.item_name }}</strong>
-            {% if item.brand or item.item_model %}<p class="muted">{{ item.brand or '' }} {{ item.item_model or '' }}</p>{% endif %}
-            <p><strong>Qty:</strong> {{ item.quantity|default(0, true) }} &nbsp; <strong>Status:</strong> {{ inventory_status_label(item.status) }}</p>
-        </div>
-    {% else %}
-        <p class="muted">No inventory allocated to this room.</p>
-    {% endfor %}
+    {% include "_mobile_room_inventory.html" %}
 </div>
 </section>
 {% endif %}
@@ -162,6 +155,7 @@
         <button type="button" class="btn-secondary removeCompletionBlock">Remove</button>
     </div>
 </template>
+{% if show_inventory %}{% include "_inventory_actions.html" %}{% endif %}
 <div id="drawModal">
     <canvas id="drawCanvas"></canvas>
     <div class="drawActions">
@@ -187,7 +181,7 @@ if(mRoomTabButtons.length){
     const params=new URLSearchParams(window.location.search);
     let remembered=null;try{remembered=localStorage.getItem(M_ROOM_TAB_KEY)}catch(e){}
     // after saving a note (or filtering by date) show the comments
-    const wanted=params.get("tab")||remembered||"timeline";
+    const wanted=params.get("tab")||(remembered==="bom"?"inventory":remembered)||"timeline";
     if(!showMobileRoomTab(wanted,false))showMobileRoomTab("timeline",false);
 }
 const mobileRoomSwitchSelect=document.getElementById("mobileRoomSwitchSelect");if(mobileRoomSwitchSelect){window.addEventListener("pageshow",()=>{Array.from(mobileRoomSwitchSelect.options).forEach(o=>{o.selected=o.defaultSelected})});mobileRoomSwitchSelect.addEventListener("change",()=>{if(mobileRoomSwitchSelect.value)window.location.href=mobileRoomSwitchSelect.value})}
