@@ -1,0 +1,85 @@
+{# "How many?" when a change is made to a line that has more than one.
+   Fewer than all: those become a line of their own (split_qty), the rest stays.
+   Once per page; the Phase, Located and Action dropdowns call it. #}
+<div class="cartAddOverlay" id="qtyPickOverlay" hidden>
+    <div class="cartAddModal">
+        <h3 style="margin-top:0">How many?</h3>
+        <p id="qtyPickText" style="margin-top:0"></p>
+        <form id="qtyPickForm">
+            <label for="qtyPickInput">How many does this change apply to?</label>
+            <div class="qtyPickRow">
+                <button type="button" class="btn-secondary" data-qty-step="-1" aria-label="One less">&minus;</button>
+                <input type="number" id="qtyPickInput" step="any" min="0" inputmode="decimal" required>
+                <button type="button" class="btn-secondary" data-qty-step="1" aria-label="One more">+</button>
+            </div>
+            <p class="muted" id="qtyPickRest"></p>
+            <p class="formError" id="qtyPickError"></p>
+            <div style="display:flex;gap:10px;margin-top:12px">
+                <button type="submit" style="flex:1;margin:0">Apply</button>
+                <button type="button" class="btn-secondary" id="qtyPickCancel" style="flex:0 0 auto;margin:0">Cancel</button>
+            </div>
+        </form>
+    </div>
+</div>
+<style>
+.qtyPickRow{display:flex;gap:8px;align-items:center}.qtyPickRow input{flex:1;margin:0;text-align:center;font-size:20px;font-weight:800}
+.qtyPickRow button{width:52px!important;min-width:52px;margin:0!important;font-size:22px!important;padding:6px!important}
+#qtyPickError{color:#b91c1c;font-weight:800;margin:6px 0 0}#qtyPickError:empty{display:none}
+</style>
+<script>
+(function(){
+    const overlay = document.getElementById("qtyPickOverlay");
+    const input = document.getElementById("qtyPickInput");
+    const text = document.getElementById("qtyPickText");
+    const rest = document.getElementById("qtyPickRest");
+    const error = document.getElementById("qtyPickError");
+    const fmt = n => String(Math.round(n * 10000) / 10000);
+    let total = 0, done = null;
+    function finish(value){
+        overlay.hidden = true;
+        document.body.style.overflow = "";
+        const answer = done; done = null;
+        if (answer) answer(value);
+    }
+    function showRest(){
+        const n = parseFloat(input.value);
+        rest.textContent = n > 0 && n < total ? "The other " + fmt(total - n) + " stay as they are, on their own line." : "";
+    }
+    input.addEventListener("input", () => { error.textContent = ""; showRest(); });
+    overlay.querySelectorAll("[data-qty-step]").forEach(b => b.addEventListener("click", () => {
+        const n = (parseFloat(input.value) || 0) + Number(b.dataset.qtyStep);
+        input.value = fmt(Math.min(total, Math.max(1, n)));
+        error.textContent = ""; showRest();
+    }));
+    document.getElementById("qtyPickCancel").addEventListener("click", () => finish(null));
+    overlay.addEventListener("click", e => { if (e.target === overlay) finish(null); });
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && !overlay.hidden) finish(null); });
+    document.getElementById("qtyPickForm").addEventListener("submit", e => {
+        e.preventDefault();
+        const n = parseFloat(input.value);
+        if (!(n > 0)) { error.textContent = "Choose how many, more than 0."; return; }
+        if (n > total + 1e-9) { error.textContent = "This line only has " + fmt(total) + "."; return; }
+        finish(n >= total - 1e-9 ? "" : fmt(n));
+    });
+    // "" = all of them, a number = only that many, null = cancelled
+    window.chooseInventoryQuantity = function(select){
+        total = parseFloat((select && select.dataset.itemQty) || "1");
+        if (!(total > 1)) return Promise.resolve("");
+        if (done) finish(null);
+        text.textContent = (select.dataset.itemName || "This line") + " has " + fmt(total) + ".";
+        input.value = fmt(total);
+        input.max = fmt(total);
+        error.textContent = ""; showRest();
+        overlay.hidden = false;
+        document.body.style.overflow = "hidden";
+        input.focus(); input.select();
+        return new Promise(resolve => { done = resolve; });
+    };
+    window.setInventorySplit = function(form, value){
+        if (!form) return;
+        let box = form.querySelector('input[name="split_qty"]');
+        if (!box) { box = document.createElement("input"); box.type = "hidden"; box.name = "split_qty"; form.appendChild(box); }
+        box.value = value || "";
+    };
+})();
+</script>

@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-03 V15"
+APP_BUILD = "2026-12-07 V1"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -15139,6 +15139,47 @@ def inventory():
     )
 
 
+def format_quantity(value):
+    number = round(float(value or 0), 4)
+    return str(int(number)) if number == int(number) else f"{number:g}"
+
+
+def split_inventory_line(conn, item):
+    """When the form says how many (split_qty) and that is fewer than the line
+    has, those become a line of their own and that new line is the one to
+    change. The rest stays on the old line exactly as it was, with its order,
+    task and pickup. Returns (line to change, note for the message, error)."""
+    raw = (request.form.get("split_qty") or "").strip()
+    if not raw:
+        return item, "", ""
+    try:
+        wanted = float(raw)
+    except ValueError:
+        return None, "", "Type how many, as a number."
+    current = conn.execute("SELECT quantity FROM inventory_items WHERE id = %s FOR UPDATE", (item["id"],)).fetchone()
+    total = float((current or item).get("quantity") or 0)
+    if not math.isfinite(wanted) or wanted <= 0:
+        return None, "", "Choose how many, more than 0."
+    if wanted > total + 1e-9:
+        return None, "", f"This line only has {format_quantity(total)}. Reload the page and try again."
+    if wanted >= total - 1e-9:
+        return item, "", ""
+    # every column is copied except the id and the old-material link, which is one per line
+    columns = [c for c in item.keys() if c not in ("id", "legacy_material_id")]
+    names = ", ".join(columns)
+    row = conn.execute(
+        f"INSERT INTO inventory_items ({names}) SELECT {names} FROM inventory_items WHERE id = %s RETURNING id",
+        (item["id"],)
+    ).fetchone()
+    rest = round(total - wanted, 6)
+    now = utc_now_iso()
+    conn.execute("UPDATE inventory_items SET quantity = %s, updated_at = %s WHERE id = %s", (rest, now, item["id"]))
+    conn.execute("UPDATE inventory_items SET quantity = %s, updated_at = %s WHERE id = %s", (round(wanted, 6), now, row["id"]))
+    new_item = conn.execute("SELECT * FROM inventory_items WHERE id = %s", (row["id"],)).fetchone()
+    note = f"{format_quantity(wanted)} of {format_quantity(total)} changed. The other {format_quantity(rest)} stayed as they were, on their own line."
+    return new_item, note, ""
+
+
 @app.route("/inventory/<int:item_id>/status", methods=["POST"])
 @login_required
 def update_inventory_status(item_id):
@@ -15168,6 +15209,13 @@ def update_inventory_status(item_id):
         conn.close()
         flash(error)
         return redirect(safe_next_url("inventory"))
+    item, split_note, error = split_inventory_line(conn, item)
+    if error:
+        conn.rollback()
+        conn.close()
+        flash(error)
+        return redirect(safe_next_url("inventory"))
+    item_id = item["id"]
 
     now = utc_now_iso()
     used_by = session.get("user_id") if new_status == "used" else None
@@ -15210,7 +15258,7 @@ def update_inventory_status(item_id):
     )
     conn.commit()
     conn.close()
-    flash("Inventory item updated.")
+    flash(f"Inventory item updated. {split_note}".strip())
     return redirect(safe_next_url("inventory"))
 
 
@@ -15273,6 +15321,12 @@ def update_inventory_location(item_id):
         conn.close()
         flash("You do not have access to that inventory item.")
         return redirect(url_for("inventory"))
+    item, split_note, error = split_inventory_line(conn, item)
+    if error:
+        conn.rollback()
+        conn.close()
+        flash(error)
+        return redirect(safe_next_url("inventory"))
 
     conn.execute(
         """
@@ -15286,12 +15340,12 @@ def update_inventory_location(item_id):
             clean_inventory_location(request.form.get("location_type")),
             request.form.get("location_detail", "").strip(),
             utc_now_iso(),
-            item_id
+            item["id"]
         )
     )
     conn.commit()
     conn.close()
-    flash("Inventory location updated.")
+    flash(f"Inventory location updated. {split_note}".strip())
     return redirect(safe_next_url("inventory"))
 
 
@@ -15315,12 +15369,18 @@ def update_inventory_phase(item_id):
             phase = choices.get(wanted.lower())
             if not phase:
                 return jsonify({"ok": False, "error": "That phase is not on the list."}), 400
+        changed, split_note, error = split_inventory_line(conn, item)
+        if error:
+            conn.rollback()
+            return jsonify({"ok": False, "error": error}), 400
         conn.execute(
             "UPDATE inventory_items SET phase = %s, updated_at = %s WHERE id = %s",
-            (phase, utc_now_iso(), item_id)
+            (phase, utc_now_iso(), changed["id"])
         )
         conn.commit()
-        return jsonify({"ok": True, "phase": phase})
+        if split_note:
+            flash(f"Phase set to {phase or 'Unassigned'}. {split_note}")
+        return jsonify({"ok": True, "phase": phase, "split": bool(split_note)})
     finally:
         conn.close()
 
@@ -15354,10 +15414,14 @@ def add_material_phase():
         else:
             flash(f"{name} is already on the list.")
         if item:
-            conn.execute(
-                "UPDATE inventory_items SET phase = %s, updated_at = %s WHERE id = %s",
-                (name, utc_now_iso(), item_id)
-            )
+            item, split_note, error = split_inventory_line(conn, item)
+            if item:
+                conn.execute(
+                    "UPDATE inventory_items SET phase = %s, updated_at = %s WHERE id = %s",
+                    (name, utc_now_iso(), item["id"])
+                )
+            if split_note or error:
+                flash(split_note or error)
         conn.commit()
     except Exception as e:
         conn.rollback()
@@ -15408,10 +15472,14 @@ def add_inventory_location():
         if item_id:
             item = conn.execute("SELECT * FROM inventory_items WHERE id = %s", (item_id,)).fetchone()
             if item and inventory_item_access_allowed(conn, item):
-                conn.execute(
-                    "UPDATE inventory_items SET location_type = %s, updated_at = %s WHERE id = %s",
-                    (key, utc_now_iso(), item_id)
-                )
+                item, split_note, error = split_inventory_line(conn, item)
+                if item:
+                    conn.execute(
+                        "UPDATE inventory_items SET location_type = %s, updated_at = %s WHERE id = %s",
+                        (key, utc_now_iso(), item["id"])
+                    )
+                if split_note or error:
+                    flash(split_note or error)
         conn.commit()
     except Exception as e:
         conn.rollback()
@@ -17894,7 +17962,8 @@ def sync_plan_marks_bom(conn, project_id):
         if line["status"] != "needs_purchase":
             settled[key] = settled.get(key, 0) + float(line["quantity"] or 0)
         elif key in open_lines:
-            conn.execute("DELETE FROM inventory_items WHERE id = %s", (line["id"],))
+            # a line split off by hand (a different phase or place): it stays, and counts
+            settled[key] = settled.get(key, 0) + float(line["quantity"] or 0)
         else:
             open_lines[key] = line
 

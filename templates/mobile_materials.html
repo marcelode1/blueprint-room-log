@@ -94,6 +94,10 @@
                 </select>
                 <label>Used / Purchase Note</label>
                 <input name="used_note" value="{{ m.used_note or '' }}">
+                {% if (m.quantity or 0) > 1 %}
+                <label>How many does this change apply to? (of {{ '%g'|format(m.quantity) }})</label>
+                <input type="number" name="split_qty" value="{{ '%g'|format(m.quantity) }}" min="0" max="{{ m.quantity }}" step="any" inputmode="decimal">
+                {% endif %}
                 <button type="submit">Save</button>
             </form>
             {% endif %}

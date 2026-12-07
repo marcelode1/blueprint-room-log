@@ -2,7 +2,7 @@
    as soon as another one is picked. #}
 {% set current_phase = (item.phase or '')|trim %}
 {% if can_edit_inventory() %}
-<select class="phaseSelect" aria-label="Phase" data-item-id="{{ item.id }}" data-current-phase="{{ current_phase }}"
+<select class="phaseSelect" aria-label="Phase" data-item-id="{{ item.id }}" data-item-qty="{{ item.quantity or 1 }}" data-item-name="{{ item.item_name }}" data-current-phase="{{ current_phase }}"
         data-save-url="{{ url_for('update_inventory_phase', item_id=item.id) }}">
     <option value="">Unassigned</option>
     {% for p in phase_choices %}<option value="{{ p }}" {% if p|lower == current_phase|lower %}selected{% endif %}>{{ p }}</option>{% endfor %}

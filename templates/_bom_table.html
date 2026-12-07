@@ -46,7 +46,7 @@
                     <form method="post" action="{{ url_for('update_inventory_location', item_id=item.id) }}" class="inventoryCompactForm">
                         <input type="hidden" name="next" value="{{ request.full_path }}">
                         <input type="hidden" name="location_detail" value="{{ item.location_detail or '' }}">
-                        <select name="location_type" class="locationSelect" data-item-id="{{ item.id }}"
+                        <select name="location_type" class="locationSelect" data-item-id="{{ item.id }}" data-item-qty="{{ item.quantity or 1 }}" data-item-name="{{ item.item_name }}"
                                 data-current-location="{{ item.location_type or 'warehouse' }}">
                             {% for value, label in location_options.items() %}
                                 <option value="{{ value }}" {% if item.location_type == value %}selected{% endif %}>{{ label }}</option>

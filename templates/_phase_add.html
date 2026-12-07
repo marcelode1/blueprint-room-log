@@ -1,5 +1,6 @@
 {# Create a new phase, and the script behind every Phase dropdown. Once per page. #}
 {% if can_edit_inventory() %}
+{% include "_qty_pick.html" %}
 <div class="cartAddOverlay" id="phaseAddOverlay" hidden>
     <div class="cartAddModal">
         <h3 style="margin-top:0">Create a New Phase</h3>
@@ -7,6 +8,7 @@
         <form method="post" action="{{ url_for('add_material_phase') }}">
             <input type="hidden" name="next" value="{{ request.full_path }}">
             <input type="hidden" name="inventory_item_id" id="phaseAddItemId">
+            <input type="hidden" name="split_qty" id="phaseAddSplit">
             <label>Name of the phase</label>
             <input name="phase_name" id="phaseAddName" maxlength="60" placeholder="e.g. Programming, Punch List" required>
             <div style="display:flex;gap:10px;margin-top:12px">
@@ -29,9 +31,12 @@
                 const same = [...select.options].find(o => o.value.toLowerCase() === before.toLowerCase());
                 select.value = same ? same.value : "";
             };
+            const howMany = await window.chooseInventoryQuantity(select);
+            if (howMany === null) { back(); return; }
             if (select.value === "__add_phase__") {
                 back();
                 document.getElementById("phaseAddItemId").value = select.dataset.itemId;
+                document.getElementById("phaseAddSplit").value = howMany;
                 const box = document.getElementById("phaseAddName");
                 box.value = "";
                 overlay.hidden = false;
@@ -45,9 +50,12 @@
             try {
                 const body = new FormData();
                 body.append("phase", wanted);
+                if (howMany) body.append("split_qty", howMany);
                 const reply = await fetch(select.dataset.saveUrl, {method: "POST", body: body, headers: {"X-Requested-With": "fetch"}});
                 const result = await reply.json();
                 if (!reply.ok || !result.ok) throw new Error(result.error || "");
+                // a new line was made for the ones that changed: show it
+                if (result.split) { location.reload(); return; }
                 select.dataset.currentPhase = result.phase;
                 const row = select.closest("[data-phase-row]");
                 if (row) row.dataset.phaseRow = result.phase;

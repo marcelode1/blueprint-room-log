@@ -54,6 +54,7 @@
         <form method="post" action="{{ url_for('add_inventory_location') }}">
             <input type="hidden" name="next" value="{{ request.full_path }}">
             <input type="hidden" name="inventory_item_id" id="locationAddItemId">
+            <input type="hidden" name="split_qty" id="locationAddSplit">
             <label>Name of the place</label>
             <input name="label" id="locationAddLabel" maxlength="60" placeholder="e.g. Container B, Shop, Client garage" required>
             <div style="display:flex;gap:10px;margin-top:12px">
@@ -175,13 +176,17 @@ function closeLocationAdd(select) {
     if (select) select.value = select.dataset.currentLocation || "";
 }
 document.querySelectorAll(".locationSelect").forEach(select => {
-    select.addEventListener("change", () => {
+    select.addEventListener("change", async () => {
+        const howMany = await window.chooseInventoryQuantity(select);
+        if (howMany === null) { select.value = select.dataset.currentLocation || ""; return; }
         if (select.value !== "__add_location__") {
+            window.setInventorySplit(select.form, howMany);
             submitInventoryForm(select.form);
             return;
         }
         if (locationAddOverlay) {
             document.getElementById("locationAddItemId").value = select.dataset.itemId || "";
+            document.getElementById("locationAddSplit").value = howMany;
             const box = document.getElementById("locationAddLabel");
             box.value = "";
             locationAddOverlay.hidden = false;
@@ -269,7 +274,12 @@ document.querySelectorAll(".inventoryActionSelect").forEach(select => {
             select.value = select.dataset.currentStatus || "";
             return;
         }
-        submitInventoryForm(select.form);
+        // a line with more than one: ask how many the new status is for
+        window.chooseInventoryQuantity(select).then(howMany => {
+            if (howMany === null) { select.value = select.dataset.currentStatus || ""; return; }
+            window.setInventorySplit(select.form, howMany);
+            submitInventoryForm(select.form);
+        });
     });
 });
 
