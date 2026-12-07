@@ -1,0 +1,18 @@
+{# One search line for a catalog item, like D-Tools: type and pick from the
+   list, or make a new item. Put it inside the form; it fills item_name,
+   brand and item_model. Needs _catalog_picker.html once on the page. #}
+<div class="catPick" data-catpick>
+    <div class="catPickBar">
+        <input id="{{ catpick_input_id or 'catPickInput' }}" class="catPickInput" autocomplete="off" spellcheck="false"
+               placeholder="Type a name, brand, model or part # to search your catalog">
+        <button type="button" class="catPickNewBtn">+ New Item</button>
+    </div>
+    <div class="catPickChosen" hidden>
+        <span class="catPickThumb"></span>
+        <span class="catPickChosenText"><strong></strong><small></small></span>
+        <button type="button" class="btn-secondary catPickChange">Change</button>
+    </div>
+    <input type="hidden" name="item_name">
+    <input type="hidden" name="brand">
+    <input type="hidden" name="item_model">
+</div>

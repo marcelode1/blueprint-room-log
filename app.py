@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-07 V1"
+APP_BUILD = "2026-12-07 V2"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -4598,7 +4598,7 @@ def part_catalog_options(conn):
     sync_part_catalog_sources(conn)
     rows = conn.execute(
         """
-        SELECT id, item_name, item_model, part_number, brand, category, description, unit_price, unit_cost, taxable, item_type, COALESCE(unit_measure, 'UN') AS unit_measure, install_minutes
+        SELECT id, item_name, item_model, part_number, brand, category, description, unit_price, unit_cost, taxable, item_type, COALESCE(unit_measure, 'UN') AS unit_measure, install_minutes, picture_file
         FROM part_catalog
         WHERE COALESCE(is_active, TRUE) = TRUE
         ORDER BY lower(item_name), lower(COALESCE(brand, '')), lower(COALESCE(item_model, ''))
@@ -11348,7 +11348,9 @@ def order_view(po_id):
         (po_id,)
     ).fetchall()
     suppliers = fetch_suppliers(conn)
-    catalog = part_catalog_options(conn)
+    # labour is not ordered from a supplier; the picture shows in the search list
+    catalog = [dict(part, picture_url=part_picture_src(part.get("picture_file")))
+               for part in part_catalog_options(conn) if (part.get("item_type") or "part") != "service"]
     projects = conn.execute(
         "SELECT id, name, COALESCE(NULLIF(job_address, ''), customer_address) AS customer_address FROM projects ORDER BY name"
     ).fetchall()
@@ -14913,7 +14915,7 @@ def create_part_catalog_json():
     conn.commit()
     conn.close()
     item = dict(row) if row else {}
-    item["picture_url"] = url_for("storage_file", storage_path=item["picture_file"]) if item.get("picture_file") else None
+    item["picture_url"] = part_picture_src(item["picture_file"]) if item.get("picture_file") else None
     item["symbol_url"] = url_for("storage_file", storage_path=item["symbol_file"]) if item.get("symbol_file") else None
     return jsonify({"ok": True, "item": item, "warning": " ".join(problems)})
 

@@ -46,9 +46,9 @@
                             </select>
                         </div>
                     </td>
-                    <td><input form="poLine{{ line.id }}" name="item_name" value="{{ line.item_name }}" data-catalog-field="item" autocomplete="off" required></td>
-                    <td><input form="poLine{{ line.id }}" name="brand" value="{{ line.brand or '' }}" data-catalog-field="brand" autocomplete="off"></td>
-                    <td><input form="poLine{{ line.id }}" name="item_model" value="{{ line.item_model or '' }}" data-catalog-field="model" autocomplete="off"></td>
+                    <td><input form="poLine{{ line.id }}" name="item_name" value="{{ line.item_name }}" data-catpick-fill autocomplete="off" required></td>
+                    <td><input form="poLine{{ line.id }}" name="brand" value="{{ line.brand or '' }}" autocomplete="off"></td>
+                    <td><input form="poLine{{ line.id }}" name="item_model" value="{{ line.item_model or '' }}" data-catpick-fill autocomplete="off"></td>
                     <td><input form="poLine{{ line.id }}" name="unit_cost" value="{{ format_invoice_money(line.unit_cost) if line.unit_cost is not none else '' }}" placeholder="$0.00"></td>
                     <td><input form="poLine{{ line.id }}" name="comment" value="{{ line.comment or '' }}"></td>
                     <td class="poLineActions">
@@ -78,7 +78,10 @@
     </div>
 
     {% if po.status in ['draft', 'ordered'] %}
-    <form method="post" action="{{ url_for('add_order_line', po_id=po.id) }}" style="border-top:1px solid var(--border);margin-top:12px;padding-top:12px">
+    <form method="post" action="{{ url_for('add_order_line', po_id=po.id) }}" style="border-top:1px solid var(--border);margin-top:12px;padding-top:12px" data-catpick-form>
+        <label for="poItemSearch">Material / Item</label>
+        {% set catpick_input_id = 'poItemSearch' %}
+        {% include "_catalog_picker_line.html" %}
         <div class="grid">
             <div>
                 <label>Quantity</label>
@@ -90,9 +93,6 @@
                     </select>
                 </div>
             </div>
-            <div><label>Material / Item</label><input name="item_name" class="js-part-item" list="partCatalogNameList" required placeholder="Search the catalog"></div>
-            <div><label>Brand</label><input name="brand" class="js-part-brand" list="partCatalogBrandList"></div>
-            <div><label>Model #</label><input name="item_model" class="js-part-model" list="partCatalogModelList"></div>
             <div><label>Unit Cost</label><input name="unit_cost" placeholder="$0.00"></div>
         </div>
         <label>Comment</label>
@@ -297,6 +297,5 @@
     },true);
 })();
 </script>
-{% include "_catalog_typeahead.html" %}
-{% include "_part_catalog_autocomplete.html" %}
+{% include "_catalog_picker.html" %}
 {% endblock %}

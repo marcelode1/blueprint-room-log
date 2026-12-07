@@ -1,0 +1,326 @@
+{# The catalog search list with pictures and the New Item form, once per page.
+   Used by the search line (_catalog_picker_line.html) and by any input marked
+   data-catpick-fill, which fills item_name / brand / item_model of its own
+   form when an item is picked. Catalog rows come from part_catalog. #}
+<div class="catPickList" id="catPickList" hidden role="listbox"></div>
+
+<div class="catNewOverlay" id="catNewOverlay" hidden>
+    <div class="catNewModal">
+        <h3 style="margin-top:0">New Item</h3>
+        <p class="muted" style="margin-top:0">It is saved in Items &amp; Catalog, so next time it shows up when you type.</p>
+        <form id="catNewForm" enctype="multipart/form-data">
+            <input type="hidden" name="item_type" value="part">
+            <label>Item name</label>
+            <input name="item_name" required maxlength="200" placeholder="e.g. Ruckus R550 Unleashed">
+            <div class="catNewGrid">
+                <div><label>Brand</label><input name="brand" maxlength="120"></div>
+                <div><label>Model #</label><input name="item_model" maxlength="120"></div>
+                <div><label>Part #</label><input name="part_number" maxlength="120"></div>
+                <div><label>Unit</label><select name="unit_measure"><option value="UN">UN - unit</option><option value="PR">PR - pair</option></select></div>
+                <div><label>Unit cost</label><input name="unit_cost" placeholder="$0.00" inputmode="decimal"></div>
+                <div><label>Sell price</label><input name="unit_price" placeholder="$0.00" inputmode="decimal"></div>
+            </div>
+            <label>Description</label>
+            <textarea name="description" rows="2"></textarea>
+            <label>Picture (optional)</label>
+            <input type="file" name="picture" accept="image/*,.heic,.heif">
+            <p class="formError" id="catNewError"></p>
+            <div style="display:flex;gap:10px;margin-top:12px">
+                <button type="submit" style="flex:1;margin:0" id="catNewSave">Save Item</button>
+                <button type="button" class="btn-secondary" id="catNewCancel" style="flex:0 0 auto;margin:0">Cancel</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<style>
+.catPick{position:relative;margin:0 0 10px}
+.catPickBar{display:flex;gap:8px;align-items:stretch}
+.catPickBar .catPickInput{flex:1;margin:0;min-height:44px;font-size:15px;border:2px solid #93c5fd;border-radius:10px;padding:8px 12px}
+.catPickBar .catPickInput:focus{border-color:#2563eb;outline:none;box-shadow:0 0 0 3px rgba(37,99,235,.15)}
+.catPickNewBtn{width:auto!important;margin:0!important;white-space:nowrap;background:#16a34a!important;border-color:#16a34a!important;color:#fff!important;font-weight:800}
+.catPickChosen{display:flex;gap:12px;align-items:center;border:1px solid #93c5fd;background:#eff6ff;border-radius:10px;padding:8px 10px}
+.catPickChosen[hidden]{display:none}
+.catPickChosenText{flex:1;min-width:0;display:flex;flex-direction:column}.catPickChosenText small{color:#475569}
+.catPickChange{width:auto!important;margin:0!important;min-height:34px!important;padding:5px 12px!important}
+.catPickThumb{flex:0 0 46px;width:46px;height:46px;border-radius:8px;background:#f1f5f9;border:1px solid #e2e8f0;display:flex;align-items:center;justify-content:center;overflow:hidden;color:#64748b;font-weight:800;font-size:15px}
+.catPickThumb img{width:100%;height:100%;object-fit:contain;background:#fff}
+.catPickList{position:fixed;z-index:9999;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 18px 44px rgba(15,23,42,.25);overflow:hidden;display:flex;flex-direction:column;max-height:430px}
+.catPickList[hidden]{display:none}
+.catPickHead{padding:8px 12px;font-size:12px;font-weight:800;color:#475569;background:#f8fafc;border-bottom:1px solid #e2e8f0}
+.catPickRows{overflow-y:auto;flex:1}
+.catPickOpt{display:flex!important;gap:12px;align-items:center;width:100%!important;text-align:left!important;background:#fff!important;border:none!important;border-bottom:1px solid #eef2f7!important;border-radius:0!important;padding:8px 12px!important;margin:0!important;min-height:0!important;color:#0f172a!important;cursor:pointer;font-weight:400!important}
+.catPickOpt:hover,.catPickOpt.hl{background:#e0ecff!important}
+.catPickOptText{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.catPickOptText strong{font-size:14px;line-height:1.25}
+.catPickOptText small{font-size:12px;color:#475569;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.catPickOptPrice{font-weight:800;font-size:13px;white-space:nowrap;color:#0f172a}
+.catPickFoot{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 12px;background:#f8fafc;border-top:1px solid #e2e8f0}
+.catPickCreate{width:auto!important;margin:0!important;background:none!important;border:none!important;color:#15803d!important;font-weight:800!important;padding:6px 0!important;min-height:0!important;text-align:left!important;cursor:pointer}
+.catPickCreate.hl,.catPickCreate:hover{text-decoration:underline}
+.catPickEmpty{padding:14px 12px;color:#475569;font-size:13px}
+.catNewOverlay{position:fixed;inset:0;z-index:2100;background:rgba(15,23,42,.58);display:flex;align-items:flex-start;justify-content:center;padding:24px 14px;overflow:auto}.catNewOverlay[hidden]{display:none!important}
+.catNewModal{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:12px;box-shadow:0 18px 60px rgba(0,0,0,.32);max-width:620px;width:100%;padding:18px;margin-top:30px}
+#catNewError{color:#b91c1c;font-weight:800}
+.catNewGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0 12px}
+#catNewError:empty{display:none}
+@media(max-width:760px){.catPickBar{flex-direction:column}.catPickNewBtn{width:100%!important}}
+</style>
+<script>
+window.partCatalogData = window.partCatalogData || {{ (part_catalog|default([]))|tojson }};
+(function(){
+    if (window.catPickReady) return;
+    window.catPickReady = true;
+    const list = document.getElementById("catPickList");
+    const overlay = document.getElementById("catNewOverlay");
+    const newForm = document.getElementById("catNewForm");
+    const newError = document.getElementById("catNewError");
+    const rows = () => window.partCatalogData || [];
+    // "r-550" finds "R550" and "9U1-R550-XX00": letters and numbers only
+    const flat = v => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const money = v => Number(v || 0).toLocaleString(undefined, {style: "currency", currency: "USD"});
+    let open = null;   // {input, matches, index, target}
+    let newFor = null; // where a new item goes once saved
+
+    function search(text){
+        const words = String(text || "").toLowerCase().split(/\s+/).map(flat).filter(Boolean);
+        if (!words.length) return [];
+        const q = words.join("");
+        const found = [];
+        rows().forEach(p => {
+            const name = flat(p.item_name), model = flat(p.item_model), part = flat(p.part_number), brand = flat(p.brand);
+            const all = [name, brand, model, part, flat(p.category), flat(p.description)].join("|");
+            if (!words.every(w => all.includes(w))) return;
+            let score = 5;
+            if (q === model || q === part || q === name) score = 0;
+            else if (model.startsWith(q) || part.startsWith(q) || name.startsWith(q)) score = 1;
+            else if ([name, model, part].some(v => v.includes(q))) score = 2;
+            else if ((brand + name).includes(q)) score = 3;
+            found.push({p, score});
+        });
+        found.sort((a, b) => a.score - b.score || String(a.p.item_name).localeCompare(String(b.p.item_name)));
+        return found.slice(0, 25).map(f => f.p);
+    }
+    function thumb(p){
+        const span = document.createElement("span");
+        span.className = "catPickThumb";
+        if (p && p.picture_url) {
+            const img = document.createElement("img");
+            img.src = p.picture_url; img.alt = ""; img.loading = "lazy";
+            span.appendChild(img);
+        } else {
+            span.textContent = String((p && (p.brand || p.item_name)) || "?").trim().slice(0, 2).toUpperCase();
+        }
+        return span;
+    }
+    function place(input){
+        const bar = input.closest(".catPickBar") || input;
+        const r = bar.getBoundingClientRect();
+        const width = Math.min(Math.max(r.width, 420), window.innerWidth - 16);
+        list.style.width = width + "px";
+        list.style.left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8)) + "px";
+        const below = window.innerHeight - r.bottom - 12, above = r.top - 12;
+        if (below < 260 && above > below) {
+            list.style.top = ""; list.style.bottom = (window.innerHeight - r.top + 4) + "px";
+            list.style.maxHeight = Math.min(430, above) + "px";
+        } else {
+            list.style.bottom = ""; list.style.top = (r.bottom + 4) + "px";
+            list.style.maxHeight = Math.min(430, Math.max(below, 200)) + "px";
+        }
+    }
+    function hide(){ list.hidden = true; list.innerHTML = ""; open = null; }
+    function show(input){
+        const text = input.value.trim();
+        if (!text) { hide(); return; }
+        const matches = search(text);
+        list.innerHTML = "";
+        const head = document.createElement("div");
+        head.className = "catPickHead";
+        head.textContent = matches.length ? "My Catalog (" + matches.length + (matches.length === 25 ? "+" : "") + ")" : "My Catalog";
+        list.appendChild(head);
+        const box = document.createElement("div");
+        box.className = "catPickRows";
+        if (!matches.length) {
+            const none = document.createElement("div");
+            none.className = "catPickEmpty";
+            none.textContent = "Nothing in your catalog matches \u201c" + text + "\u201d. Press Enter to create it.";
+            box.appendChild(none);
+        }
+        matches.forEach((p, i) => {
+            const b = document.createElement("button");
+            b.type = "button"; b.className = "catPickOpt"; b.dataset.idx = i; b.setAttribute("role", "option");
+            b.appendChild(thumb(p));
+            const t = document.createElement("span"); t.className = "catPickOptText";
+            const name = document.createElement("strong"); name.textContent = p.item_name || "";
+            const sub = document.createElement("small");
+            sub.textContent = [p.brand, p.item_model, p.part_number && p.part_number !== p.item_model ? "#" + p.part_number : ""].filter(Boolean).join(" \u00b7 ") || (p.description || "");
+            t.append(name, sub);
+            b.appendChild(t);
+            const cost = p.unit_cost != null ? p.unit_cost : p.unit_price;
+            if (cost != null && cost !== "") {
+                const price = document.createElement("span"); price.className = "catPickOptPrice";
+                price.textContent = money(cost);
+                price.title = p.unit_cost != null ? "Unit cost" : "Sell price";
+                b.appendChild(price);
+            }
+            box.appendChild(b);
+        });
+        list.appendChild(box);
+        const foot = document.createElement("div");
+        foot.className = "catPickFoot";
+        const create = document.createElement("button");
+        create.type = "button"; create.className = "catPickCreate"; create.dataset.idx = "new";
+        create.textContent = "+ Create a new item for \u201c" + text + "\u201d";
+        foot.appendChild(create);
+        list.appendChild(foot);
+        open = {input, matches, index: -1};
+        place(input);
+        list.hidden = false;
+    }
+    function highlight(){
+        if (!open) return;
+        list.querySelectorAll(".catPickOpt,.catPickCreate").forEach(el => {
+            const on = el.dataset.idx === String(open.index) || (open.index === open.matches.length && el.dataset.idx === "new");
+            el.classList.toggle("hl", on);
+            if (on) el.scrollIntoView({block: "nearest"});
+        });
+    }
+    // what a picked item fills: the search line's hidden fields, or the row's own boxes
+    function fieldsOf(input){
+        const pick = input.closest("[data-catpick]");
+        if (pick) return {pick, form: input.form, get: n => pick.querySelector('input[name="' + n + '"]')};
+        const form = input.form;
+        return {pick: null, form, get: n => form ? form.elements.namedItem(n) : null};
+    }
+    function choose(input, p){
+        hide();
+        const f = fieldsOf(input);
+        const set = (n, v) => { const el = f.get(n); if (el) el.value = v || ""; };
+        set("item_name", p.item_name); set("brand", p.brand); set("item_model", p.item_model);
+        const form = f.form;
+        const cost = form && form.elements.namedItem("unit_cost");
+        if (cost && !String(cost.value).trim() && p.unit_cost != null) cost.value = money(p.unit_cost);
+        const unit = form && form.elements.namedItem("unit_measure");
+        if (unit && p.unit_measure) unit.value = p.unit_measure;
+        if (f.pick) {
+            const chosen = f.pick.querySelector(".catPickChosen");
+            chosen.querySelector(".catPickThumb").replaceWith(thumb(p));
+            chosen.querySelector("strong").textContent = p.item_name || "";
+            chosen.querySelector("small").textContent = [p.brand, p.item_model].filter(Boolean).join(" \u00b7 ");
+            chosen.hidden = false;
+            f.pick.querySelector(".catPickBar").hidden = true;
+            const qty = form && form.elements.namedItem("quantity");
+            if (qty) qty.focus();
+        } else {
+            input.focus();
+        }
+    }
+    function clearPick(pick){
+        ["item_name", "brand", "item_model"].forEach(n => { pick.querySelector('input[name="' + n + '"]').value = ""; });
+        pick.querySelector(".catPickChosen").hidden = true;
+        pick.querySelector(".catPickBar").hidden = false;
+        const input = pick.querySelector(".catPickInput");
+        input.focus(); input.select();
+    }
+    function openNew(input, text){
+        hide();
+        newFor = input;
+        newForm.reset();
+        newError.textContent = "";
+        const t = String(text || "").trim();
+        // something that looks like a part number goes in Model as well
+        newForm.elements.item_name.value = t;
+        if (t && /\d/.test(t) && !/\s/.test(t)) newForm.elements.item_model.value = t;
+        overlay.hidden = false;
+        document.body.style.overflow = "hidden";
+        (t ? newForm.elements.brand : newForm.elements.item_name).focus();
+    }
+    function closeNew(){ overlay.hidden = true; document.body.style.overflow = ""; }
+    document.getElementById("catNewCancel").addEventListener("click", closeNew);
+    overlay.addEventListener("click", e => { if (e.target === overlay) closeNew(); });
+    newForm.addEventListener("submit", async e => {
+        e.preventDefault();
+        const save = document.getElementById("catNewSave");
+        save.disabled = true; newError.textContent = "";
+        try {
+            const reply = await fetch("{{ url_for('create_part_catalog_json') }}", {method: "POST", body: new FormData(newForm), headers: {"X-Requested-With": "fetch"}});
+            const result = await reply.json();
+            let item = result.item;
+            if (!reply.ok && !(result.duplicate && item)) throw new Error(result.error || "");
+            if (item) {
+                const known = rows().find(p => p.id === item.id);
+                if (known) item = Object.assign(known, item, {picture_url: item.picture_url || known.picture_url});
+                else rows().push(item);
+            }
+            closeNew();
+            if (result.warning) alert(result.warning);
+            if (newFor && item) choose(newFor, item);
+        } catch (err) {
+            newError.textContent = err.message && !/JSON|fetch/i.test(err.message) ? err.message : "The item was not saved. Check your connection and try again.";
+        }
+        save.disabled = false;
+    });
+
+    const isPickInput = t => t && t.matches && (t.matches(".catPickInput") || t.matches("[data-catpick-fill]"));
+    document.addEventListener("input", e => { if (isPickInput(e.target)) show(e.target); });
+    document.addEventListener("focusin", e => { if (e.target.matches && e.target.matches(".catPickInput") && e.target.value.trim()) show(e.target); });
+    document.addEventListener("keydown", e => {
+        if (!isPickInput(e.target)) return;
+        const input = e.target;
+        if (e.key === "Escape") { hide(); return; }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            if (!open || open.input !== input) show(input);
+            if (!open) return;
+            e.preventDefault();
+            const n = open.matches.length + 1;
+            open.index = ((open.index + (e.key === "ArrowDown" ? 1 : -1)) % n + n) % n;
+            highlight();
+            return;
+        }
+        if (e.key !== "Enter") return;
+        const text = input.value.trim();
+        const onLine = input.matches(".catPickInput");
+        if (!open || open.input !== input) {
+            // the search line never sends the form on Enter
+            if (onLine) { e.preventDefault(); if (text) show(input); }
+            return;
+        }
+        e.preventDefault();
+        if (open.index >= 0 && open.index < open.matches.length) choose(input, open.matches[open.index]);
+        else if (open.index === open.matches.length || !open.matches.length) openNew(input, text);
+        else { open.index = 0; highlight(); }   // first Enter picks out the top match
+    });
+    list.addEventListener("mousedown", e => {
+        const opt = e.target.closest(".catPickOpt,.catPickCreate");
+        if (!opt || !open) return;
+        e.preventDefault();
+        if (opt.dataset.idx === "new") openNew(open.input, open.input.value);
+        else choose(open.input, open.matches[Number(opt.dataset.idx)]);
+    });
+    document.addEventListener("focusout", e => {
+        if (open && e.target === open.input) {
+            const input = e.target;
+            setTimeout(() => { if (open && open.input === input && document.activeElement !== input) hide(); }, 180);
+        }
+    });
+    document.addEventListener("scroll", e => { if (open && !list.contains(e.target)) place(open.input); }, true);
+    window.addEventListener("resize", () => { if (open) place(open.input); });
+    document.addEventListener("click", e => {
+        const nb = e.target.closest(".catPickNewBtn");
+        if (nb) { const input = nb.closest("[data-catpick]").querySelector(".catPickInput"); openNew(input, input.value); return; }
+        const ch = e.target.closest(".catPickChange");
+        if (ch) clearPick(ch.closest("[data-catpick]"));
+    });
+    // a search line left with typed text and nothing picked: make it an item first
+    document.addEventListener("submit", e => {
+        const pick = e.target.querySelector && e.target.querySelector("[data-catpick]");
+        if (!pick) return;
+        const name = pick.querySelector('input[name="item_name"]');
+        if (name.value.trim()) return;
+        e.preventDefault();
+        const input = pick.querySelector(".catPickInput");
+        if (input.value.trim()) openNew(input, input.value);
+        else { input.focus(); show(input); alert("Type the item, then pick it from the list or create it."); }
+    }, true);
+})();
+</script>
