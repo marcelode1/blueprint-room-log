@@ -195,6 +195,14 @@ window.partCatalogData = window.partCatalogData || {{ (part_catalog|default([]))
     function choose(input, p){
         hide();
         const f = fieldsOf(input);
+        if (f.pick && f.pick.hasAttribute("data-catpick-multi")) {
+            // a list of items (Create a Purchase Order): clear the line for the next one,
+            // then add it; the list may move the cursor to the new line's quantity
+            input.value = "";
+            input.focus();
+            f.pick.dispatchEvent(new CustomEvent("catpick:add", {bubbles: true, detail: p}));
+            return;
+        }
         const set = (n, v) => { const el = f.get(n); if (el) el.value = v || ""; };
         set("item_name", p.item_name); set("brand", p.brand); set("item_model", p.item_model);
         const form = f.form;
@@ -315,6 +323,15 @@ window.partCatalogData = window.partCatalogData || {{ (part_catalog|default([]))
     document.addEventListener("submit", e => {
         const pick = e.target.querySelector && e.target.querySelector("[data-catpick]");
         if (!pick) return;
+        if (pick.hasAttribute("data-catpick-multi")) {
+            const line = pick.querySelector(".catPickInput");
+            const text = line.value.trim();
+            if (!text) return;   // the items picked are already in the list
+            e.preventDefault();
+            show(line);
+            alert("\u201c" + text + "\u201d is not on the list yet. Pick it from the list or create it with + New Item, or clear the search line.");
+            return;
+        }
         const name = pick.querySelector('input[name="item_name"]');
         if (name.value.trim()) return;
         e.preventDefault();

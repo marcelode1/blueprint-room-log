@@ -45,23 +45,123 @@
                 <label>Supplier</label>
                 <select name="supplier_id">
                     <option value="">Choose later</option>
-                    {% for s in suppliers %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
+                    {% for s in suppliers %}<option value="{{ s.id }}" {% if supplier_id == s.id %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
                 </select>
             </div>
             <div>
                 <label>Project (optional)</label>
                 <select name="project_id">
                     <option value="">General / stock</option>
-                    {% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+                    {% for p in projects %}<option value="{{ p.id }}" {% if project_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
                 </select>
             </div>
             <div><label>Needed By</label><input type="date" name="expected_date"></div>
         </div>
         <label>Notes</label>
         <input name="notes" placeholder="Optional note for the supplier - prints on the order">
-        <button type="submit">Create PO</button>
+
+        <label for="newPoSearch" style="margin-top:14px">Materials</label>
+        <p class="muted" style="margin:0 0 8px;font-size:13px">Type to search your catalog and pick each item, or press + New Item. You can also add items after the order is created.</p>
+        <div class="catPick" data-catpick data-catpick-multi id="newPoPick">
+            <div class="catPickBar">
+                <input id="newPoSearch" class="catPickInput" autocomplete="off" spellcheck="false"
+                       placeholder="Type a name, brand, model or part # to search your catalog">
+                <button type="button" class="catPickNewBtn">+ New Item</button>
+            </div>
+        </div>
+        <div class="newPoLines" id="newPoLines" hidden>
+            <div class="newPoHead"><span>Item</span><span>Qty</span><span>Unit</span><span>Unit Cost</span><span>Comment</span><span></span></div>
+            <div id="newPoRows"></div>
+        </div>
+        <button type="submit" id="newPoSubmit">Create PO</button>
     </form>
 </div>
+{% include "_catalog_picker.html" %}
+<style>
+.newPoLines{border:1px solid var(--border);border-radius:10px;margin:4px 0 12px;overflow:hidden}
+.newPoHead,.newPoRow{display:grid;grid-template-columns:minmax(220px,1fr) 90px 80px 120px minmax(140px,.6fr) auto;gap:8px;align-items:center;padding:8px 10px}
+.newPoHead{background:rgba(148,163,184,.12);font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.newPoRow{border-top:1px solid var(--border)}
+.newPoRow input,.newPoRow select{margin:0!important;min-height:38px}
+.newPoItem{display:flex;gap:10px;align-items:center;min-width:0}
+.newPoItem .catPickThumb{flex:0 0 40px;width:40px;height:40px}
+.newPoItemText{min-width:0;display:flex;flex-direction:column}
+.newPoItemText small{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.newPoRemove{width:auto!important;margin:0!important;min-height:36px!important;padding:6px 12px!important}
+@media(max-width:760px){
+  .newPoHead{display:none}
+  .newPoRow{grid-template-columns:1fr 1fr;gap:8px}
+  .newPoItem,.newPoRow .newPoComment{grid-column:1/-1}
+  .newPoRow [data-label]::before{content:attr(data-label);display:block;font-size:11px;font-weight:800;color:var(--muted);text-transform:uppercase}
+}
+</style>
+<script>
+(function(){
+    const pick = document.getElementById("newPoPick");
+    const wrap = document.getElementById("newPoLines");
+    const box = document.getElementById("newPoRows");
+    const submit = document.getElementById("newPoSubmit");
+    if (!pick || !box) return;
+    const money = v => Number(v || 0).toLocaleString(undefined, {style: "currency", currency: "USD"});
+    function el(tag, attrs, text){
+        const n = document.createElement(tag);
+        Object.entries(attrs || {}).forEach(([k, v]) => n.setAttribute(k, v));
+        if (text != null) n.textContent = text;
+        return n;
+    }
+    function refresh(){
+        const n = box.children.length;
+        wrap.hidden = !n;
+        submit.textContent = n ? "Create PO with " + n + " item" + (n === 1 ? "" : "s") : "Create PO";
+    }
+    pick.addEventListener("catpick:add", e => {
+        const p = e.detail || {};
+        // the same item twice: add one more to its quantity
+        const same = [...box.children].find(r => r.dataset.partId && String(r.dataset.partId) === String(p.id));
+        if (same) {
+            const q = same.querySelector('[name="line_quantity"]');
+            q.value = (parseFloat(q.value) || 0) + 1;
+            q.focus(); q.select();
+            return;
+        }
+        const row = el("div", {class: "newPoRow"});
+        row.dataset.partId = p.id || "";
+        const item = el("div", {class: "newPoItem"});
+        const th = el("span", {class: "catPickThumb"});
+        if (p.picture_url) { const img = el("img", {src: p.picture_url, alt: ""}); th.appendChild(img); }
+        else th.textContent = String(p.brand || p.item_name || "?").trim().slice(0, 2).toUpperCase();
+        const txt = el("span", {class: "newPoItemText"});
+        txt.append(el("strong", {}, p.item_name || ""), el("small", {}, [p.brand, p.item_model].filter(Boolean).join(" \u00b7 ")));
+        item.append(th, txt,
+            el("input", {type: "hidden", name: "line_item_name", value: p.item_name || ""}),
+            el("input", {type: "hidden", name: "line_brand", value: p.brand || ""}),
+            el("input", {type: "hidden", name: "line_item_model", value: p.item_model || ""}));
+        const qtyCell = el("div", {"data-label": "Qty"});
+        const qty = el("input", {type: "number", name: "line_quantity", value: "1", min: "0.01", step: "any", inputmode: "decimal", "aria-label": "Quantity"});
+        qtyCell.appendChild(qty);
+        const unitCell = el("div", {"data-label": "Unit"});
+        const unit = el("select", {name: "line_unit_measure", "aria-label": "Unit", title: "UN = Unit, PR = Pair"});
+        unit.append(el("option", {value: "UN"}, "UN"), el("option", {value: "PR"}, "PR"));
+        unit.value = p.unit_measure === "PR" ? "PR" : "UN";
+        unitCell.appendChild(unit);
+        const costCell = el("div", {"data-label": "Unit Cost"});
+        costCell.appendChild(el("input", {name: "line_unit_cost", inputmode: "decimal", placeholder: "$0.00", "aria-label": "Unit cost",
+                                          value: p.unit_cost != null && p.unit_cost !== "" ? money(p.unit_cost) : ""}));
+        const noteCell = el("div", {class: "newPoComment", "data-label": "Comment"});
+        noteCell.appendChild(el("input", {name: "line_comment", placeholder: "Color, size, or ordering note", "aria-label": "Comment"}));
+        const remove = el("button", {type: "button", class: "btn-secondary newPoRemove"}, "Remove");
+        remove.addEventListener("click", () => { row.remove(); refresh(); });
+        row.append(item, qtyCell, unitCell, costCell, noteCell, remove);
+        box.appendChild(row);
+        refresh();
+        qty.focus(); qty.select();
+    });
+    // Enter in a quantity, cost or comment box goes back to the search line instead of creating the order
+    box.addEventListener("keydown", e => {
+        if (e.key === "Enter" && e.target.matches("input")) { e.preventDefault(); document.getElementById("newPoSearch").focus(); }
+    });
+})();
+</script>
 
 <div class="card">
     <h3>Find an Order</h3>

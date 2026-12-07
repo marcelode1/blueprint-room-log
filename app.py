@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-07 V2"
+APP_BUILD = "2026-12-07 V3"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -11250,6 +11250,9 @@ def orders():
     ).fetchall()
     suppliers = fetch_suppliers(conn)
     projects = conn.execute("SELECT id, name FROM projects ORDER BY name").fetchall()
+    # the Create box searches the catalog too, so items go on the order right away
+    catalog = [dict(part, picture_url=part_picture_src(part.get("picture_file")))
+               for part in part_catalog_options(conn) if (part.get("item_type") or "part") != "service"]
     conn.close()
     just_created = session.pop("po_cart_created", []) if request.args.get("created") == "1" else []
     selected_project = None
@@ -11258,7 +11261,7 @@ def orders():
     return render_template("orders.html", orders=rows, status=status, po_status_labels=PO_STATUS_LABELS,
                            suppliers=suppliers, projects=projects, just_created=just_created,
                            q=q, supplier_id=supplier_id, project_id=project_id,
-                           selected_project=selected_project)
+                           selected_project=selected_project, part_catalog=catalog)
 
 
 @app.route("/orders/<int:po_id>/print")
@@ -11311,9 +11314,39 @@ def new_order():
          request.form.get("expected_date", "").strip(), request.form.get("notes", "").strip(),
          session.get("user_id"), now, now)
     ).fetchone()
+    # items picked in the Create box: one list entry per line
+    form = request.form
+    names = form.getlist("line_item_name")
+    def nth(key, i):
+        values = form.getlist(key)
+        return (values[i] if i < len(values) else "").strip()
+    added = 0
+    for i, raw_name in enumerate(names):
+        name = (raw_name or "").strip()[:200]
+        if not name:
+            continue
+        try:
+            qty = max(float(nth("line_quantity", i) or 1), 0.01)
+        except Exception:
+            qty = 1.0
+        model = nth("line_item_model", i)[:120]
+        brand = nth("line_brand", i)[:120]
+        unit = clean_unit_measure(nth("line_unit_measure", i)) or "UN"
+        cost_text = nth("line_unit_cost", i)
+        unit_cost = parse_invoice_money(cost_text) if cost_text else None
+        part_catalog_id = upsert_part_catalog(conn, name, model, brand, "", item_type="part", unit_measure=unit)
+        conn.execute(
+            "INSERT INTO purchase_order_lines (po_id, part_catalog_id, item_name, item_model, brand, unit_measure, quantity, unit_cost, comment, created_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (row["id"], part_catalog_id, name, model, brand, unit, qty, unit_cost, nth("line_comment", i), now)
+        )
+        added += 1
     conn.commit()
     conn.close()
-    flash(f"Purchase order {po_number} created. Add the items below.")
+    if added:
+        flash(f"Purchase order {po_number} created with {added} item{'' if added == 1 else 's'}.")
+    else:
+        flash(f"Purchase order {po_number} created. Add the items below.")
     return redirect(url_for("order_view", po_id=row["id"]))
 
 
