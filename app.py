@@ -35,7 +35,7 @@ app.permanent_session_lifetime = timedelta(days=int(os.environ.get("STAY_LOGGED_
 # closed) and are force-logged-out after this many seconds of inactivity. They are
 # also bound to the browser that logged in, so a copied session cookie cannot be
 # reused on a different machine. Mobile "stay logged in" sessions are exempt.
-APP_BUILD = "2026-12-07 V3"
+APP_BUILD = "2026-12-08 V1"
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.environ.get("SESSION_IDLE_TIMEOUT_SECONDS", "1800"))
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -306,6 +306,67 @@ def build_full_address(street, city, state, zip_code):
     if zip_code:
         city_state = f"{city_state} {zip_code}".strip()
     return street, ", ".join(part for part in [street, city_state] if part), city, state, zip_code
+
+
+US_STATE_CODES = {
+    "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR", "california": "CA",
+    "colorado": "CO", "connecticut": "CT", "delaware": "DE", "district of columbia": "DC",
+    "florida": "FL", "georgia": "GA", "hawaii": "HI", "idaho": "ID", "illinois": "IL",
+    "indiana": "IN", "iowa": "IA", "kansas": "KS", "kentucky": "KY", "louisiana": "LA",
+    "maine": "ME", "maryland": "MD", "massachusetts": "MA", "michigan": "MI", "minnesota": "MN",
+    "mississippi": "MS", "missouri": "MO", "montana": "MT", "nebraska": "NE", "nevada": "NV",
+    "new hampshire": "NH", "new jersey": "NJ", "new mexico": "NM", "new york": "NY",
+    "north carolina": "NC", "north dakota": "ND", "ohio": "OH", "oklahoma": "OK", "oregon": "OR",
+    "pennsylvania": "PA", "puerto rico": "PR", "rhode island": "RI", "south carolina": "SC",
+    "south dakota": "SD", "tennessee": "TN", "texas": "TX", "utah": "UT", "vermont": "VT",
+    "virginia": "VA", "washington": "WA", "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY",
+}
+US_STATE_ABBRS = set(US_STATE_CODES.values())
+
+
+def split_us_address(text):
+    """One-line address -> (street, city, state, zip), or None when it cannot
+    tell the parts apart. D-Tools sends "1000 South Pointe Drive, Miami Beach
+    Florida 33139": no comma before the state, and the state spelled out."""
+    raw = " ".join(str(text or "").replace("\n", ", ").split())
+    parts = [part.strip() for part in raw.split(",") if part.strip()]
+    if parts and parts[-1].lower().strip(".") in ("usa", "us", "u.s.a", "united states", "united states of america"):
+        parts.pop()
+    # "FL, 33460": the ZIP on its own goes back with the state
+    if len(parts) >= 3 and re.fullmatch(r"\d{5}(?:-\d{4})?", parts[-1]):
+        parts[-2:] = [parts[-2] + " " + parts[-1]]
+    if len(parts) < 2:
+        return None
+    last = parts[-1]
+    zip_code = ""
+    match = re.search(r"\s*\b(\d{5})(?:-(\d{4}))?$", last)
+    if match:
+        zip_code = match.group(1) + (f"-{match.group(2)}" if match.group(2) else "")
+        last = last[:match.start()].strip()
+    state = ""
+    low = last.lower().rstrip(".")
+    for name in sorted(US_STATE_CODES, key=len, reverse=True):
+        if low == name or low.endswith(" " + name):
+            state = US_STATE_CODES[name]
+            last = last[:len(last) - len(name)].strip()
+            break
+    if not state:
+        words = last.split()
+        if words and words[-1].upper().strip(".") in US_STATE_ABBRS:
+            state = words[-1].upper().strip(".")
+            last = " ".join(words[:-1])
+    if not state and not zip_code:
+        return None
+    if last:
+        city, street_parts = last, parts[:-1]
+    elif len(parts) >= 3:
+        city, street_parts = parts[-2], parts[:-2]
+    else:
+        return None
+    street = ", ".join(street_parts).strip()
+    if not street:
+        return None
+    return street, city.strip(" ,"), state, zip_code
 
 
 def format_us_phone(value):
@@ -1424,6 +1485,15 @@ def init_db():
     except Exception as e:
         conn.rollback()
         print("Job address backfill skipped:", e)
+
+    try:
+        split_count = repair_unsplit_addresses(conn)
+        if split_count:
+            print(f"Address split: {split_count} project(s) got city / state / ZIP.")
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        print("Address split skipped:", e)
 
     conn.close()
 
@@ -6465,6 +6535,12 @@ def create_project_from_dtools_preview(conn, project_info, locations, payload, e
     customer_email = (project_info.get("customer_email") or "").strip()
     customer_phone = format_us_phone(project_info.get("customer_phone") or "")
     customer_address = (project_info.get("address") or "").strip()
+    # street / city / state / ZIP in their own boxes, like a project typed in here
+    split = split_us_address(customer_address)
+    if split:
+        address_street, address_full, address_city, address_state, address_zip = build_full_address(*split)
+    else:
+        address_street, address_full, address_city, address_state, address_zip = customer_address, customer_address, "", "", ""
     proposal_number = (project_info.get("proposal_number") or "").strip()
     external_ref = (external_ref or proposal_number or project_name or customer_name).strip()
     if not project_name and not customer_name:
@@ -6499,16 +6575,25 @@ def create_project_from_dtools_preview(conn, project_info, locations, payload, e
             """,
             (
                 customer_name,
-                customer_address,
-                customer_address,
-                customer_address,
-                customer_address,
+                address_street,
+                address_full,
+                address_street,
+                address_full,
                 customer_phone,
                 customer_email,
                 external_ref,
                 project_id,
             )
         )
+        # city / state / ZIP only go in when the street was blank too, so an
+        # address typed here is never mixed with the one from D-Tools
+        for prefix in ("customer", "billing", "job"):
+            if not any((existing_project.get(f"{prefix}_{part}") or "").strip() for part in ("street", "address", "city", "state", "zip")):
+                conn.execute(
+                    f"UPDATE projects SET {prefix}_street = %s, {prefix}_address = %s, {prefix}_city = %s, "
+                    f"{prefix}_state = %s, {prefix}_zip = %s WHERE id = %s",
+                    (address_street, address_full, address_city, address_state, address_zip, project_id)
+                )
         # The name is the one thing worth refreshing: a job renamed in D-Tools
         # should not keep an old name here. The caller says so in its message.
         renamed_from = ""
@@ -6531,17 +6616,16 @@ def create_project_from_dtools_preview(conn, project_info, locations, payload, e
         row = conn.execute(
             """
             INSERT INTO projects
-            (name, customer_name, customer_street, customer_address, customer_city, customer_state, customer_zip, billing_street, billing_address, billing_city, billing_state, billing_zip, billing_same_as_customer, dtools_cloud_project_ref, customer_phone, customer_email, point_of_contact_name, point_of_contact_phone, blueprint_file, blueprint_preview_file, created_at)
-            VALUES (%s, %s, %s, %s, '', '', '', %s, %s, '', '', '', TRUE, %s, %s, %s, '', '', NULL, NULL, %s)
+            (name, customer_name, customer_street, customer_address, customer_city, customer_state, customer_zip, billing_street, billing_address, billing_city, billing_state, billing_zip, job_street, job_address, job_city, job_state, job_zip, billing_same_as_customer, dtools_cloud_project_ref, customer_phone, customer_email, point_of_contact_name, point_of_contact_phone, blueprint_file, blueprint_preview_file, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE, %s, %s, %s, '', '', NULL, NULL, %s)
             RETURNING id
             """,
             (
                 project_name,
                 customer_name,
-                customer_address,
-                customer_address,
-                customer_address,
-                customer_address,
+                address_street, address_full, address_city, address_state, address_zip,
+                address_street, address_full, address_city, address_state, address_zip,
+                address_street, address_full, address_city, address_state, address_zip,
                 external_ref,
                 customer_phone,
                 customer_email,
@@ -6838,6 +6922,34 @@ def backfill_job_address(conn):
         """
     ).fetchall()
     return len(rows or [])
+
+
+def repair_unsplit_addresses(conn):
+    """Projects from D-Tools got the whole address in the street box and empty
+    city / state / ZIP. Split those; anything with a city, state or ZIP
+    already, or that cannot be read, is left exactly as it is."""
+    fixed = set()
+    for prefix in ("customer", "billing", "job"):
+        rows = conn.execute(
+            f"""
+            SELECT id, {prefix}_street AS street, {prefix}_address AS address FROM projects
+            WHERE COALESCE(btrim({prefix}_city), '') = '' AND COALESCE(btrim({prefix}_state), '') = ''
+              AND COALESCE(btrim({prefix}_zip), '') = ''
+              AND COALESCE(NULLIF(btrim({prefix}_street), ''), btrim({prefix}_address), '') <> ''
+            """
+        ).fetchall()
+        for row in rows:
+            split = split_us_address((row.get("street") or "").strip() or (row.get("address") or "").strip())
+            if not split or not split[1]:
+                continue
+            street, full, city, state, zip_code = build_full_address(*split)
+            conn.execute(
+                f"UPDATE projects SET {prefix}_street = %s, {prefix}_address = %s, {prefix}_city = %s, "
+                f"{prefix}_state = %s, {prefix}_zip = %s WHERE id = %s",
+                (street, full, city, state, zip_code, row["id"])
+            )
+            fixed.add(row["id"])
+    return len(fixed)
 
 
 def backfill_point_of_contact_phone(conn):
