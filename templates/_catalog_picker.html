@@ -39,6 +39,8 @@
 .catPickBar .catPickInput{flex:1;margin:0;min-height:44px;font-size:15px;border:2px solid #93c5fd;border-radius:10px;padding:8px 12px}
 .catPickBar .catPickInput:focus{border-color:#2563eb;outline:none;box-shadow:0 0 0 3px rgba(37,99,235,.15)}
 .catPickNewBtn{width:auto!important;margin:0!important;white-space:nowrap;background:#16a34a!important;border-color:#16a34a!important;color:#fff!important;font-weight:800}
+.catPickFillRow{display:flex;gap:8px;align-items:stretch}.catPickFillRow input{flex:1;min-width:0;margin:0!important}
+.catPickWide{grid-column:span 2}
 .catPickChosen{display:flex;gap:12px;align-items:center;border:1px solid #93c5fd;background:#eff6ff;border-radius:10px;padding:8px 10px}
 .catPickChosen[hidden]{display:none}
 .catPickChosenText{flex:1;min-width:0;display:flex;flex-direction:column}.catPickChosenText small{color:#475569}
@@ -64,7 +66,7 @@
 #catNewError{color:#b91c1c;font-weight:800}
 .catNewGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0 12px}
 #catNewError:empty{display:none}
-@media(max-width:760px){.catPickBar{flex-direction:column}.catPickNewBtn{width:100%!important}}
+@media(max-width:760px){.catPickBar,.catPickFillRow{flex-direction:column}.catPickNewBtn{width:100%!important}.catPickWide{grid-column:auto}}
 </style>
 <script>
 window.partCatalogData = window.partCatalogData || {{ (part_catalog|default([]))|tojson }};
@@ -189,6 +191,13 @@ window.partCatalogData = window.partCatalogData || {{ (part_catalog|default([]))
     function fieldsOf(input){
         const pick = input.closest("[data-catpick]");
         if (pick) return {pick, form: input.form, get: n => pick.querySelector('input[name="' + n + '"]')};
+        // boxes named by the page itself (Create a Task): data-fill-brand / -model / -unit
+        if (input.dataset.fillBrand || input.dataset.fillModel) {
+            const at = sel => sel ? document.querySelector(sel) : null;
+            const map = {item_name: input, brand: at(input.dataset.fillBrand), item_model: at(input.dataset.fillModel),
+                         unit_measure: at(input.dataset.fillUnit), unit_cost: at(input.dataset.fillCost)};
+            return {pick: null, form: null, get: n => map[n] || null};
+        }
         const form = input.form;
         return {pick: null, form, get: n => form ? form.elements.namedItem(n) : null};
     }
@@ -206,10 +215,12 @@ window.partCatalogData = window.partCatalogData || {{ (part_catalog|default([]))
         const set = (n, v) => { const el = f.get(n); if (el) el.value = v || ""; };
         set("item_name", p.item_name); set("brand", p.brand); set("item_model", p.item_model);
         const form = f.form;
-        const cost = form && form.elements.namedItem("unit_cost");
+        const named = n => form ? form.elements.namedItem(n) : f.get(n);
+        const cost = named("unit_cost");
         if (cost && !String(cost.value).trim() && p.unit_cost != null) cost.value = money(p.unit_cost);
-        const unit = form && form.elements.namedItem("unit_measure");
+        const unit = named("unit_measure");
         if (unit && p.unit_measure) unit.value = p.unit_measure;
+        [f.get("brand"), f.get("item_model"), unit].forEach(el => { if (el && el !== input) el.dispatchEvent(new Event("change", {bubbles: true})); });
         if (f.pick) {
             const chosen = f.pick.querySelector(".catPickChosen");
             chosen.querySelector(".catPickThumb").replaceWith(thumb(p));
@@ -315,7 +326,11 @@ window.partCatalogData = window.partCatalogData || {{ (part_catalog|default([]))
     window.addEventListener("resize", () => { if (open) place(open.input); });
     document.addEventListener("click", e => {
         const nb = e.target.closest(".catPickNewBtn");
-        if (nb) { const input = nb.closest("[data-catpick]").querySelector(".catPickInput"); openNew(input, input.value); return; }
+        if (nb) {
+            const input = nb.dataset.catpickFor ? document.querySelector(nb.dataset.catpickFor) : nb.closest("[data-catpick]").querySelector(".catPickInput");
+            if (input) openNew(input, input.value);
+            return;
+        }
         const ch = e.target.closest(".catPickChange");
         if (ch) clearPick(ch.closest("[data-catpick]"));
     });

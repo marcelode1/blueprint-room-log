@@ -54,7 +54,13 @@
                         </select>
                     </div>
                 </div>
-                <div><label>Material / Item</label><input name="supplier_item_name" class="js-part-item" list="partCatalogNameList" placeholder="Cable, keypad, speakers" value="{{ pickup_prefill.item_name if pickup_prefill else '' }}"></div>
+                <div class="catPickWide"><label>Material / Item</label>
+                    <div class="catPickFillRow">
+                        <input name="supplier_item_name" class="js-part-item" autocomplete="off" placeholder="Type a name, brand, model or part #" value="{{ pickup_prefill.item_name if pickup_prefill else '' }}"
+                               data-catpick-fill data-fill-brand='[name="supplier_brand"]' data-fill-model='[name="supplier_model"]' data-fill-unit='[name="supplier_unit_measure"]'>
+                        <button type="button" class="catPickNewBtn" data-catpick-for='[name="supplier_item_name"]'>+ New Item</button>
+                    </div>
+                </div>
                 <div><label>Brand</label><input name="supplier_brand" class="js-part-brand" list="partCatalogBrandList" value="{{ pickup_prefill.brand if pickup_prefill else '' }}"></div>
                 <div><label>Model Number</label><input name="supplier_model" class="js-part-model" list="partCatalogModelList" value="{{ pickup_prefill.model if pickup_prefill else '' }}"></div>
             </div>
@@ -156,7 +162,13 @@
                         </select>
                     </div>
                 </div>
-                <div><label>Material / Item</label><input id="matName" class="js-part-item" list="partCatalogNameList" placeholder="Search the catalog"></div>
+                <div class="catPickWide"><label>Material / Item</label>
+                    <div class="catPickFillRow">
+                        <input id="matName" class="js-part-item" autocomplete="off" placeholder="Type a name, brand, model or part #"
+                               data-catpick-fill data-fill-brand="#matBrand" data-fill-model="#matModel" data-fill-unit="#matUnit">
+                        <button type="button" class="catPickNewBtn" data-catpick-for="#matName">+ New Item</button>
+                    </div>
+                </div>
                 <div><label>Brand</label><input id="matBrand" class="js-part-brand" list="partCatalogBrandList"></div>
                 <div><label>Model #</label><input id="matModel" class="js-part-model" list="partCatalogModelList"></div>
             </div>
@@ -1738,5 +1750,6 @@ window.PROJECT_PHASES = {{ phases_by_project|default({})|tojson }};
 })();
 </script>
 {% include "_part_catalog_autocomplete.html" %}
+{% include "_catalog_picker.html" %}
 {% include "_worker_picker.html" %}
 {% endblock %}
